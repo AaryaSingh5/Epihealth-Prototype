@@ -3,10 +3,12 @@ package com.example.epihealth
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -32,31 +34,100 @@ class MainActivity : AppCompatActivity() {
 
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private lateinit var output: TextView
+
+    private lateinit var headline: TextView
+    private lateinit var statusLine: TextView
+    private lateinit var details: TextView
+    private lateinit var advice: TextView
+    private lateinit var notes: TextView
+
+    private data class ZoneView(
+        val headline: String,
+        val headlineColor: Int,
+        val statusLine: String,
+        val details: String,
+        val advice: String,
+        val notes: String,
+    )
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         if (grants.values.any { it }) fetchZoneForCurrentLocation()
-        else output.text = "Location permission denied. Enable it in app settings."
+        else showMessage("Location permission denied. Enable it in app settings.")
+    }
+
+    private fun lp(top: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = top
+        }
+
+    private fun showMessage(msg: String) {
+        headline.text = msg
+        headline.setTextColor(0xFF000000.toInt())
+        statusLine.text = ""
+        details.text = ""
+        advice.text = ""
+        notes.text = ""
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        output = TextView(this).apply {
-            textSize = 16f
-            setPadding(0, 32, 0, 0)
-        }
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val gapSmall = (4 * density).toInt()
+        val gapMedium = (12 * density).toInt()
+        val gapLarge = (16 * density).toInt()
+
         val button = Button(this).apply {
             text = "Check my zone"
+            isAllCaps = false
             setOnClickListener { requestAndCheck() }
         }
-        setContentView(LinearLayout(this).apply {
+        headline = TextView(this).apply {
+            textSize = 26f
+            setTypeface(null, Typeface.BOLD)
+        }
+        statusLine = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xFF616161.toInt())
+        }
+        details = TextView(this).apply {
+            textSize = 16f
+            setLineSpacing(0f, 1.2f)
+        }
+        advice = TextView(this).apply {
+            textSize = 15f
+            setLineSpacing(0f, 1.2f)
+        }
+        notes = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF757575.toInt())
+        }
+
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 120, 48, 48)
-            addView(button, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(output)
+            setPadding(pad, pad, pad, pad)
+            addView(button, lp(0))
+            addView(headline, lp(gapLarge))
+            addView(statusLine, lp(gapSmall))
+            addView(details, lp(gapMedium))
+            addView(advice, lp(gapLarge))
+            addView(notes, lp(gapMedium))
+        }
+
+        setContentView(ScrollView(this).apply {
+            addView(
+                container,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
         })
     }
 
@@ -76,22 +147,28 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun fetchZoneForCurrentLocation() {
-        output.text = "Getting GPS fix..."
+        showMessage("Getting GPS fix...")
         fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
             .addOnSuccessListener { loc ->
                 if (loc == null) {
-                    output.text = "No GPS fix. Set the emulator location and try again."
+                    showMessage("No GPS fix. Set the emulator location and try again.")
                 } else {
-                    output.text = "GPS: ${loc.latitude}, ${loc.longitude}\nChecking zone..."
+                    showMessage("GPS: ${loc.latitude}, ${loc.longitude}\nChecking zone...")
                     scope.launch {
-                        output.text = fetchZoneStatus(loc.latitude, loc.longitude)
+                        val view = fetchZoneStatus(loc.latitude, loc.longitude)
+                        headline.text = view.headline
+                        headline.setTextColor(view.headlineColor)
+                        statusLine.text = view.statusLine
+                        details.text = view.details
+                        advice.text = view.advice
+                        notes.text = view.notes
                     }
                 }
             }
-            .addOnFailureListener { output.text = "GPS error: ${it.message}" }
+            .addOnFailureListener { showMessage("GPS error: ${it.message}") }
     }
 
-    private suspend fun fetchZoneStatus(lat: Double, lon: Double): String =
+    private suspend fun fetchZoneStatus(lat: Double, lon: Double): ZoneView =
         withContext(Dispatchers.IO) {
             var conn: HttpURLConnection? = null
             try {
@@ -110,49 +187,71 @@ class MainActivity : AppCompatActivity() {
                     } catch (_: Exception) {
                         body
                     }
-                    return@withContext "Backend error ($code): $detail"
+                    return@withContext ZoneView(
+                        headline = "Backend error ($code)",
+                        headlineColor = 0xFFC62828.toInt(),
+                        statusLine = "",
+                        details = detail,
+                        advice = "",
+                        notes = "Check that the backend is running on port 8000 and that adb reverse is set up."
+                    )
                 }
 
                 val json = JSONObject(body)
                 val status = json.getJSONObject("status")
-                val recs = status.getJSONArray("recommendations")
-                val notes = status.optJSONArray("notes")
-                val errors = json.optJSONArray("errors")
+                val label = status.getString("label")
+                val headlineColor = when (label) {
+                    "Safe" -> 0xFF2E7D32.toInt()
+                    "Caution" -> 0xFFEF6C00.toInt()
+                    else -> 0xFFC62828.toInt()
+                }
 
-                buildString {
-                    appendLine("Zone status: ${status.getString("label")}")
-                    val heatLevel = status.optString("heat_alert_level", "white")
-                    if (heatLevel != "white" && heatLevel != "unknown" && heatLevel != "none") {
-                        appendLine("Heat alert: ${heatLevel.uppercase()}")
-                    }
+                val detailsText = buildString {
                     json.optJSONObject("air")?.let { air ->
-                        val aqiLabel = air.optString("aqi_label", json.optString("aqi_label", "indicative"))
-                        appendLine(
-                            "AQI ${air.getInt("aqi")} (${air.getString("category")}), " +
-                                "${air.getInt("stations_used")} stations, $aqiLabel"
-                        )
+                        appendLine("AQI ${air.getInt("aqi")} · ${air.getString("category")}")
+                        appendLine("${air.getInt("stations_used")} stations · indicative PM-based value")
                     } ?: appendLine("Air quality: unavailable")
                     json.optJSONObject("weather")?.let { w ->
                         val temp = if (w.isNull("temp_c")) "N/A" else "${w.getDouble("temp_c")} °C"
-                        val uv = if (w.isNull("uv_index")) "N/A" else w.getDouble("uv_index").toString()
-                        appendLine("Temp $temp, UV $uv")
+                        appendLine("Temperature $temp")
+                        val heatColor = status.optString("heat_alert_level", "unknown").ifBlank { "unknown" }
+                        appendLine("Heat colour $heatColor")
                     }
-                    appendLine()
-                    appendLine("Advice:")
-                    for (i in 0 until recs.length()) appendLine("• ${recs.getString(i)}")
-                    if (notes != null && notes.length() > 0) {
-                        appendLine()
-                        appendLine("Notes:")
-                        for (i in 0 until notes.length()) appendLine("• ${notes.getString(i)}")
-                    }
-                    if (errors != null && errors.length() > 0) {
-                        appendLine()
-                        appendLine("Data issues:")
-                        for (i in 0 until errors.length()) appendLine("• ${errors.getString(i)}")
+                }.trimEnd()
+
+                val recs = status.getJSONArray("recommendations")
+                val adviceText = buildString {
+                    append("What to do")
+                    for (i in 0 until recs.length()) {
+                        append("\n•  ")
+                        append(recs.getString(i))
                     }
                 }
+
+                val notesArr = status.optJSONArray("notes")
+                val notesText = if (notesArr != null && notesArr.length() > 0) {
+                    (0 until notesArr.length()).joinToString("\n") { notesArr.getString(it) }
+                } else {
+                    ""
+                }
+
+                ZoneView(
+                    headline = label,
+                    headlineColor = headlineColor,
+                    statusLine = "Ahmedabad · checked just now",
+                    details = detailsText,
+                    advice = adviceText,
+                    notes = notesText
+                )
             } catch (e: Exception) {
-                "Request failed: ${e.message}\n(Is the backend running on port 8000?)"
+                ZoneView(
+                    headline = "Request failed",
+                    headlineColor = 0xFFC62828.toInt(),
+                    statusLine = "",
+                    details = e.message ?: "Unknown error",
+                    advice = "",
+                    notes = "Check that the backend is running on port 8000 and that adb reverse is set up."
+                )
             } finally {
                 conn?.disconnect()
             }
