@@ -87,7 +87,9 @@ async def zone_status(
     else:
         air = None
         try:
-            readings, aq_meta = await openaq.fetch_readings(lat, lon, radius_m=radius_m)
+            readings, aq_meta = await openaq.fetch_hourly_readings(
+                lat, lon, radius_m=radius_m, now=now
+            )
             all_failed = (
                 aq_meta["stations_found"] > 0
                 and aq_meta["stations_failed"] == aq_meta["stations_found"]
@@ -157,6 +159,10 @@ async def zone_status(
         "lat": lat,
         "lon": lon,
         "aqi_scale": cfg["aqi_scale"],
+        "aqi_label": air["aqi_label"] if air is not None else "indicative",
+        "pollutants_used": air["pollutants_used"] if air is not None else [],
+        "dominant_pollutant": air["dominant_pollutant"] if air is not None else None,
+        "exceeds_scale": air["exceeds_scale"] if air is not None else False,
         "air": air,
         "weather": wx,
         "status": status,

@@ -2,7 +2,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from statistics import median
 
-from app.aqi import category, overall_aqi
+from app.aqi import category, classify_aqi_label, overall_aqi
+from app.config import load_thresholds
+
+SUPPORTED_PARAMS = {"pm10", "pm25", "no2", "o3", "co", "so2", "nh3", "pb"}
 
 
 def parse_ts(s: str) -> datetime:
@@ -10,31 +13,49 @@ def parse_ts(s: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def city_aqi(readings: list[dict], now: datetime,
-             max_age_minutes: int = 120, min_stations: int = 3) -> dict | None:
+def _meets_hour_rule(reading: dict, rules_cfg: dict) -> bool:
+    """Verify a reading carries valid-hour metadata meeting CPCB / prototype rules."""
+    valid_hours = reading.get("valid_hours")
+    min_req = reading.get("min_hours_required")
+    if valid_hours is not None and min_req is not None:
+        return valid_hours >= min_req
+    # Legacy readings without hour metadata do not qualify as "official"
+    return False
+
+
+def city_aqi(
+    readings: list[dict],
+    now: datetime,
+    max_age_minutes: int = 120,
+    min_stations: int = 3,
+) -> dict | None:
     """
     1. Drop stale readings (sensor freshness).
     2. Keep the newest reading per station per pollutant.
-    3. Compute one CPCB AQI per station.
+    3. Compute one CPCB AQI per station across all valid pollutants.
     4. City AQI = median of station AQIs (not the nearest station).
     """
     cutoff = now - timedelta(minutes=max_age_minutes)
+    rules_cfg = load_thresholds()["cpcb_rules"]
 
     latest: dict[tuple, dict] = {}
     stale_dropped = 0
     for r in readings:
-        if r.get("parameter") not in ("pm25", "pm10"):
+        param = r.get("parameter")
+        if param not in SUPPORTED_PARAMS:
             continue
         ts = parse_ts(r["utc"])
         if ts < cutoff:
             stale_dropped += 1
             continue
-        key = (r["station_id"], r["parameter"])
+        key = (r["station_id"], param)
         if key not in latest or ts > latest[key]["ts"]:
             latest[key] = {
                 "value": r["value"],
                 "ts": ts,
                 "station_name": r.get("station_name"),
+                "hour_ok": _meets_hour_rule(r, rules_cfg),
+                "averaging_used": r.get("averaging_used"),
             }
 
     by_station: dict = defaultdict(dict)
@@ -45,14 +66,26 @@ def city_aqi(readings: list[dict], now: datetime,
             station_names[sid] = v["station_name"]
 
     station_results = []
+    pollutant_hour_ok: dict[str, bool] = {}
+    exceeds_scale_any = False
+
     for sid, params in by_station.items():
-        res = overall_aqi({p: v["value"] for p, v in params.items()})
+        values = {p: v["value"] for p, v in params.items()}
+        hour_validity = {p: v["hour_ok"] for p, v in params.items()}
+        res = overall_aqi(values, hour_validity=hour_validity)
         if res:
+            if res["exceeds_scale"]:
+                exceeds_scale_any = True
+            for p in res["pollutants_used"]:
+                pollutant_hour_ok[p] = pollutant_hour_ok.get(p, False) or hour_validity[p]
             station_results.append({
                 "station_id": sid,
                 "station_name": station_names.get(sid),
                 "aqi": res["aqi"],
                 "dominant": res["dominant"],
+                "aqi_label": res["aqi_label"],
+                "pollutants_used": res["pollutants_used"],
+                "exceeds_scale": res["exceeds_scale"],
                 "ts": max(v["ts"] for v in params.values()),
             })
 
@@ -64,11 +97,16 @@ def city_aqi(readings: list[dict], now: datetime,
     city_value = round(median(aqis))
     dominant_counts = Counter(s["dominant"] for s in station_results)
     dominant_pollutant = dominant_counts.most_common(1)[0][0]
+    pollutants_used = sorted(pollutant_hour_ok.keys())
+    city_label = classify_aqi_label(pollutants_used, hour_validity=pollutant_hour_ok)
 
     return {
         "aqi": city_value,
         "category": category(city_value),
         "dominant_pollutant": dominant_pollutant,
+        "aqi_label": city_label,
+        "pollutants_used": pollutants_used,
+        "exceeds_scale": exceeds_scale_any,
         "stations_used": len(station_results),
         "stale_readings_dropped": stale_dropped,
         "station_aqi_range": [min(aqis), max(aqis)],
@@ -80,6 +118,9 @@ def city_aqi(readings: list[dict], now: datetime,
                 "station_name": s["station_name"],
                 "aqi": s["aqi"],
                 "dominant": s["dominant"],
+                "aqi_label": s["aqi_label"],
+                "pollutants_used": s["pollutants_used"],
+                "exceeds_scale": s["exceeds_scale"],
                 "timestamp": s["ts"].isoformat(),
             }
             for s in station_results
