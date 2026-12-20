@@ -9,7 +9,12 @@ A FastAPI backend and a Kotlin Android screen. The app gets the phone's GPS loca
 - Returns an AQI, a heat colour, a zone status (`Safe`, `Caution`, or `Avoid outdoor exposure`) and advice.
 
 ## AQI method
-The AQI is a PM-based index. It applies the CPCB PM2.5 and PM10 breakpoints to the latest hourly OpenAQ readings from up to 10 stations within 25 km. CPCB defines these breakpoints for 24-hour averages (report Table 3.1), so the prototype's values are indicative, not official 24-hour AQI. The city value is the median of up to 10 PM2.5/PM10 stations within 25 km of the requested point, chosen by most recent update. Readings older than 2 hours are dropped. The full CPCB National AQI also needs at least three pollutants, one of them PM2.5 or PM10, and at least 16 hours of data per sub-index. This prototype uses two pollutants and one hour.
+The backend on branch `all-pollutants` computes CPCB sub-indices across up to all eight pollutants (`pm10`, `pm25`, `no2`, `o3`, `co`, `so2`, `nh3`, `pb`) using hourly data from OpenAQ v3 (`/v3/sensors/{id}/hours`, cached per sensor for 15 minutes):
+- **Averaging periods:** `24h` mean for `pm25`, `pm10`, `no2`, `so2`, `nh3`, and `pb` (requiring ≥16 valid hours per CPCB report Section 3.7); `8h` mean for `o3` and `co` (requiring ≥6 valid hours — **prototype assumption**, not in the 2014 CPCB PDF). For `o3`, if the 8h mean exceeds `208 µg/m³`, the latest 1h value is used (Table 3.11 footnote).
+- **Sub-index formula:** Uses CPCB report Section 3.5 (`I_LO' = I_LO - 1` when `I_LO > 50`, integer `B_LO`). Note: the CPCB *About National AQI* sheet example omits the `-1` adjustment, differing by 1 point (PM2.5 at 31/45/60 gives `50`/`74`/`100` under the report rule vs. `51`/`75`/`100` on the About sheet).
+- **Rounding assumption:** Concentrations are rounded half-up to table precision (`0` decimals for PM10, PM2.5, NO2, SO2, O3, NH3; `1` decimal for CO and Pb) before band lookup (**prototype assumption**).
+- **Official vs. indicative:** Labelled `"official"` only when ≥3 valid pollutants are present, ≥1 is PM2.5 or PM10, and each meets its valid-hour rule; otherwise `"indicative"`.
+- **Units:** `co` in OpenAQ `µg/m³` is scaled by `÷ 1000` to `mg/m³`. Sensors reporting `ppb` or `ppm` are skipped and logged because the CPCB reference temperature/pressure is not confirmed in the 2014 report.
 
 ## Heat thresholds
 Heat colours follow the Ahmedabad Heat Action Plan 2018 (AMC), section IV.A, "Color Signals for Heat Alert" (printed p.2):

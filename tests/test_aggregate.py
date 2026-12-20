@@ -5,12 +5,14 @@ from app.aggregate import city_aqi
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 
 
-def rd(station, param, value, minutes_ago, name=None):
+def rd(station, param, value, minutes_ago, name=None, valid_hours=16, min_hours_required=16):
     return {
         "station_id": station,
         "station_name": name or f"Station {station}",
         "parameter": param,
         "value": value,
+        "valid_hours": valid_hours,
+        "min_hours_required": min_hours_required,
         "utc": (NOW - timedelta(minutes=minutes_ago)).isoformat(),
     }
 
@@ -23,20 +25,21 @@ def test_stale_station_is_ignored_and_counted():
     res = city_aqi(readings, NOW, min_stations=1)
     assert res["stations_used"] == 1
     assert res["stale_readings_dropped"] == 1
-    assert res["aqi"] == 66        # PM2.5 = 40 -> AQI 66
+    assert res["aqi"] == 66        # PM2.5 = 40 -> AQI 66 (I_LO' = 50)
     assert res["dominant_pollutant"] == "pm25"
+    assert res["aqi_label"] == "indicative"
 
 
 def test_city_value_is_median_not_nearest():
     readings = [
         rd(1, "pm25", 20, 5),      # AQI 33
         rd(2, "pm25", 40, 5),      # AQI 66
-        rd(3, "pm25", 100, 5),     # AQI 232
+        rd(3, "pm25", 100, 5),     # AQI 231 (Section 3.5 I_LO' = 200)
     ]
     res = city_aqi(readings, NOW)
     assert res["aqi"] == 66
     assert res["stations_used"] == 3
-    assert res["station_aqi_range"] == [33, 232]
+    assert res["station_aqi_range"] == [33, 231]
     assert res["low_confidence"] is False
     assert len(res["stations"]) == 3
 
@@ -58,3 +61,14 @@ def test_keeps_newest_reading_per_station_pollutant():
     ]
     res = city_aqi(readings, NOW, min_stations=1)
     assert res["aqi"] == 66
+
+
+def test_official_gate_with_hour_validity():
+    readings = [
+        rd(1, "pm25", 45, 5, valid_hours=16, min_hours_required=16),
+        rd(1, "no2", 50, 5, valid_hours=16, min_hours_required=16),
+        rd(1, "o3", 80, 5, valid_hours=6, min_hours_required=6),
+    ]
+    res = city_aqi(readings, NOW, min_stations=1)
+    assert res["aqi_label"] == "official"
+    assert res["pollutants_used"] == ["no2", "o3", "pm25"]
