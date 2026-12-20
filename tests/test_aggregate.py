@@ -90,3 +90,25 @@ def test_realtime_aggregation_skips_pb():
     assert res["dominant_pollutant"] == "pm25"
     assert res["pollutants_used"] == ["pm25"]
     assert res["exceeds_scale"] is False
+
+
+def test_per_station_aqi_then_median_across_three_stations():
+    # Demonstrates per-station AQI -> median across stations (NOT per-pollutant median -> AQI):
+    #   Station 1: pm25=30 (50), no2=280 (300) -> station AQI = 300 (no2)
+    #   Station 2: pm25=120 (300), no2=40 (50) -> station AQI = 300 (pm25)
+    #   Station 3: pm25=30 (50), no2=40 (50)   -> station AQI = 50
+    # Per-station AQI median: median([50, 300, 300]) = 300.
+    # (Per-pollutant median would give pm25=30 -> 50, no2=40 -> 50 => AQI 50.)
+    readings = [
+        rd(1, "pm25", 30, 5, valid_hours=16, min_hours_required=16),
+        rd(1, "no2", 280, 5, valid_hours=16, min_hours_required=16),
+        rd(2, "pm25", 120, 5, valid_hours=16, min_hours_required=16),
+        rd(2, "no2", 40, 5, valid_hours=16, min_hours_required=16),
+        rd(3, "pm25", 30, 5, valid_hours=16, min_hours_required=16),
+        rd(3, "no2", 40, 5, valid_hours=16, min_hours_required=16),
+    ]
+    res = city_aqi(readings, NOW, min_stations=3)
+    assert res is not None
+    assert [s["aqi"] for s in res["stations"]] == [50, 300, 300]
+    assert res["aqi"] == 300
+    assert res["station_aqi_range"] == [50, 300]

@@ -14,6 +14,7 @@ The backend on branch `all-pollutants` computes CPCB sub-indices across up to al
 - **Sub-index formula:** Uses CPCB report Section 3.5 (`I_LO' = I_LO - 1` when `I_LO > 50`, integer `B_LO`). Note: the CPCB *About National AQI* sheet example omits the `-1` adjustment, differing by 1 point (PM2.5 at 31/45/60 gives `50`/`74`/`100` under the report rule vs. `51`/`75`/`100` on the About sheet).
 - **Rounding assumption:** Concentrations are rounded half-up to table precision (`0` decimals for PM10, PM2.5, NO2, SO2, O3, NH3; `1` decimal for CO and Pb) before band lookup (**prototype assumption**).
 - **`cpcb_method` vs. `indicative`:** Labelled `"cpcb_method"` only when ≥3 valid pollutants are present, ≥1 is PM2.5 or PM10, and each meets its valid-hour rule; otherwise `"indicative"`.
+- **Aggregation method:** **Per-station AQI first, then median across stations** (NOT per-pollutant median across stations). Each station's AQI is the max sub-index across its valid pollutants, and the zone AQI is the median of those station AQIs. Non-realtime pollutants (`pb`, where `realtime_available: false`) are skipped in real-time aggregation.
 - **Units:** `co` in OpenAQ `µg/m³` is scaled by `÷ 1000` to `mg/m³`. Sensors reporting `ppb` or `ppm` are skipped and logged because the CPCB reference temperature/pressure is not confirmed in the 2014 report.
 
 ## Heat thresholds

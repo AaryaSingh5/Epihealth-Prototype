@@ -30,10 +30,13 @@ def city_aqi(
     min_stations: int = 3,
 ) -> dict | None:
     """
-    1. Drop stale readings (sensor freshness).
+    Aggregation method: **per-station AQI first, then median across stations**
+    (NOT per-pollutant median across stations).
+
+    1. Drop stale readings (sensor freshness) and non-realtime pollutants (e.g., Pb).
     2. Keep the newest reading per station per pollutant.
-    3. Compute one CPCB AQI per station across all valid pollutants.
-    4. City AQI = median of station AQIs (not the nearest station).
+    3. Compute one CPCB AQI per station across that station's valid pollutants.
+    4. City AQI = median of the per-station AQIs (not the nearest station).
     """
     cutoff = now - timedelta(minutes=max_age_minutes)
     thresholds = load_thresholds()
