@@ -87,6 +87,8 @@ def test_sensor_hours_cache_15_min():
     import asyncio
 
     class FakeResp:
+        status_code = 200
+
         def raise_for_status(self):
             pass
 
