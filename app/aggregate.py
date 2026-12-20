@@ -36,13 +36,18 @@ def city_aqi(
     4. City AQI = median of station AQIs (not the nearest station).
     """
     cutoff = now - timedelta(minutes=max_age_minutes)
-    rules_cfg = load_thresholds()["cpcb_rules"]
+    thresholds = load_thresholds()
+    cpcb_all = thresholds["cpcb_all"]
+    rules_cfg = thresholds["cpcb_rules"]
 
     latest: dict[tuple, dict] = {}
     stale_dropped = 0
     for r in readings:
         param = r.get("parameter")
         if param not in SUPPORTED_PARAMS:
+            continue
+        # Skip pollutants marked non-realtime in config (e.g. Pb: manual monitoring only)
+        if not cpcb_all.get(param, {}).get("realtime_available", True):
             continue
         ts = parse_ts(r["utc"])
         if ts < cutoff:

@@ -194,6 +194,10 @@ async def fetch_hourly_readings(
                 param = _param_name(sensor)
                 if param not in ALL_PARAMS:
                     continue
+                # Skip pollutants marked non-realtime in config (e.g. Pb: manual monitoring only)
+                if not cpcb_all[param].get("realtime_available", True):
+                    logger.info("Skipping %s sensor %s: realtime_available is false", param, sensor["id"])
+                    continue
                 target_unit = cpcb_all[param]["unit"]
                 raw_unit = _sensor_units(sensor)
                 # Validate unit early so unsupported ppb/ppm sensors are skipped and logged.

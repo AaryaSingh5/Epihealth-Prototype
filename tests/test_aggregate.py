@@ -72,3 +72,21 @@ def test_cpcb_method_gate_with_hour_validity():
     res = city_aqi(readings, NOW, min_stations=1)
     assert res["aqi_label"] == "cpcb_method"
     assert res["pollutants_used"] == ["no2", "o3", "pm25"]
+
+
+def test_realtime_aggregation_skips_pb():
+    # Pb-only fixture returns None (cpcb_all.pb.realtime_available is false)
+    pb_only = [rd(1, "pb", 3.6, 5, valid_hours=16, min_hours_required=16)]
+    assert city_aqi(pb_only, NOW, min_stations=1) is None
+
+    # Pb-included fixture with high Pb must not change AQI or pollutants_used
+    with_pb = [
+        rd(1, "pm25", 45, 5, valid_hours=16, min_hours_required=16),   # AQI 74
+        rd(1, "pb", 3.6, 5, valid_hours=16, min_hours_required=16),    # would be 500 if included
+    ]
+    res = city_aqi(with_pb, NOW, min_stations=1)
+    assert res is not None
+    assert res["aqi"] == 74
+    assert res["dominant_pollutant"] == "pm25"
+    assert res["pollutants_used"] == ["pm25"]
+    assert res["exceeds_scale"] is False
