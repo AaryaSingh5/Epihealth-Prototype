@@ -15,6 +15,7 @@ The backend on branch `all-pollutants` computes CPCB sub-indices across up to al
 - **Rounding assumption:** Concentrations are rounded half-up to table precision (`0` decimals for PM10, PM2.5, NO2, SO2, O3, NH3; `1` decimal for CO and Pb) before band lookup (**prototype assumption**).
 - **`cpcb_method` vs. `indicative`:** Labelled `"cpcb_method"` only when ≥3 valid pollutants are present, ≥1 is PM2.5 or PM10, and each meets its valid-hour rule; otherwise `"indicative"`.
 - **Aggregation method:** **Per-station AQI first, then median across stations** (NOT per-pollutant median across stations). Each station's AQI is the max sub-index across its valid pollutants, and the zone AQI is the median of those station AQIs. Non-realtime pollutants (`pb`, where `realtime_available: false`) are skipped in real-time aggregation.
+- **OpenAQ rate-limit cap:** Hourly fetching caps at `8` stations (`DEFAULT_HOURLY_MAX_STATIONS = 8`, concurrency `6`) so a cold run makes at most `49` HTTP calls (`1 /locations` + up to `48 /sensors/{id}/hours`), staying under OpenAQ v3's 60 req/min limit observed during live testing. Empty `200` sensor responses are also cached for 15 minutes to avoid retry bursts.
 - **Units:** `co` in OpenAQ `µg/m³` is scaled by `÷ 1000` to `mg/m³`. Sensors reporting `ppb` or `ppm` are skipped and logged because the CPCB reference temperature/pressure is not confirmed in the 2014 report.
 
 ## Heat thresholds

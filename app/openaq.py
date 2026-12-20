@@ -19,6 +19,12 @@ ALL_PARAMS = {"pm10", "pm25", "no2", "o3", "co", "so2", "nh3", "pb"}
 # Per-sensor cache for /v3/sensors/{id}/hours (15-minute TTL)
 sensor_hours_cache = TTLCache(ttl_seconds=15 * 60)
 
+# Rate-limit guard for OpenAQ v3 (60 requests/min tier observed live during Step 5):
+# Cap hourly fetches to 8 stations x up to 6 realtime CPCB pollutants (PM2.5, PM10,
+# NO2, O3, CO, SO2; NH3/Pb skipped) => at most 48 sensor calls + 1 /locations = 49/min.
+DEFAULT_HOURLY_MAX_STATIONS = 8
+HOURLY_CONCURRENCY = 6
+
 
 def _param_name(sensor: dict) -> str:
     p = sensor.get("parameter") or {}
@@ -131,22 +137,39 @@ async def _fetch_sensor_hours(
     now: datetime,
     window_hours: int,
     cache: TTLCache,
+    stats: dict | None = None,
+    semaphore: asyncio.Semaphore | None = None,
 ) -> tuple[list[dict], bool]:
-    """Fetch /v3/sensors/{id}/hours with per-sensor 15-minute caching."""
+    """Fetch /v3/sensors/{id}/hours with per-sensor 15-minute caching and throttling."""
     cache_key = f"sensor:{sensor_id}"
     cached = cache.get(cache_key)
     if cached is not None:
         return cached, True
 
     dt_from = (now - timedelta(hours=window_hours + 1)).isoformat().replace("+00:00", "Z")
-    r = await client.get(
-        f"/sensors/{sensor_id}/hours",
-        params={"datetime_from": dt_from, "limit": 100},
-    )
+    if semaphore is None:
+        if stats is not None:
+            stats["http_calls"] += 1
+        r = await client.get(
+            f"/sensors/{sensor_id}/hours",
+            params={"datetime_from": dt_from, "limit": 100},
+        )
+    else:
+        async with semaphore:
+            if stats is not None:
+                stats["http_calls"] += 1
+            r = await client.get(
+                f"/sensors/{sensor_id}/hours",
+                params={"datetime_from": dt_from, "limit": 100},
+            )
+    if r.status_code == 429:
+        if stats is not None:
+            stats["rate_limited_429"] += 1
+        logger.warning("OpenAQ 429 rate-limited on /sensors/%s/hours; skipping", sensor_id)
     r.raise_for_status()
     results = r.json().get("results", [])
-    if results:
-        cache.set(cache_key, results)
+    # Cache both populated and empty 200 responses so quiet sensors do not burn retries.
+    cache.set(cache_key, results)
     return results, False
 
 
@@ -154,7 +177,7 @@ async def fetch_hourly_readings(
     lat: float,
     lon: float,
     radius_m: int = 25000,
-    max_stations: int = 10,
+    max_stations: int = DEFAULT_HOURLY_MAX_STATIONS,
     now: datetime | None = None,
     cache: TTLCache | None = None,
 ) -> tuple[list[dict], dict]:
@@ -168,16 +191,21 @@ async def fetch_hourly_readings(
     thresholds = load_thresholds()
     cpcb_all = thresholds["cpcb_all"]
     rules_cfg = thresholds["cpcb_rules"]
+    stats = {"http_calls": 0, "rate_limited_429": 0}
 
     async with httpx.AsyncClient(
         base_url=BASE,
         headers={"X-API-Key": key},
         timeout=20,
     ) as client:
+        stats["http_calls"] += 1
         r = await client.get(
             "/locations",
             params={"coordinates": f"{lat},{lon}", "radius": radius_m, "limit": 100},
         )
+        if r.status_code == 429:
+            stats["rate_limited_429"] += 1
+            logger.warning("OpenAQ 429 rate-limited on /locations")
         r.raise_for_status()
         all_locations = r.json().get("results", [])
 
@@ -189,6 +217,7 @@ async def fetch_hourly_readings(
         sensor_specs = []
         skipped_units: list[str] = []
 
+        semaphore = asyncio.Semaphore(HOURLY_CONCURRENCY)
         for loc in locations:
             for sensor in loc.get("sensors", []):
                 param = _param_name(sensor)
@@ -209,9 +238,21 @@ async def fetch_hourly_readings(
 
                 window_hours = 24 if cpcb_all[param]["averaging_period"] == "24h" else 8
                 sensor_specs.append((loc, sensor, param, raw_unit, target_unit, window_hours))
-                sensor_tasks.append(_fetch_sensor_hours(client, sensor["id"], now, window_hours, cache))
+                sensor_tasks.append(
+                    _fetch_sensor_hours(
+                        client, sensor["id"], now, window_hours, cache,
+                        stats=stats, semaphore=semaphore,
+                    )
+                )
 
         results = await asyncio.gather(*sensor_tasks, return_exceptions=True)
+
+    logger.info(
+        "OpenAQ fetch_hourly_readings complete: http_calls=%d, rate_limited_429=%d, sensors=%d",
+        stats["http_calls"],
+        stats["rate_limited_429"],
+        len(sensor_specs),
+    )
 
     readings: list[dict] = []
     sensors_failed = 0
@@ -277,6 +318,8 @@ async def fetch_hourly_readings(
         "sensors_queried": len(sensor_specs),
         "sensors_failed": sensors_failed,
         "sensors_cached": sensors_cached,
+        "http_calls": stats["http_calls"],
+        "rate_limited_429": stats["rate_limited_429"],
         "skipped_units": skipped_units,
         "radius_m": radius_m,
         "total_locations_checked": len(all_locations),
