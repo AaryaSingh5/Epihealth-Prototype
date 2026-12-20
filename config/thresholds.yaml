@@ -1,0 +1,34 @@
+# CPCB National AQI breakpoints (24-hour averages, µg/m³).
+# Source: Central Pollution Control Board (CPCB), National Air Quality Index.
+# Note: Official Severe bands are 250+ (PM2.5) and 430+ (PM10); AQI is capped at 500.
+cpcb:
+  pm25:
+    - { c_lo: 0, c_hi: 30, i_lo: 0, i_hi: 50 }
+    - { c_lo: 31, c_hi: 60, i_lo: 51, i_hi: 100 }
+    - { c_lo: 61, c_hi: 90, i_lo: 101, i_hi: 200 }
+    - { c_lo: 91, c_hi: 120, i_lo: 201, i_hi: 300 }
+    - { c_lo: 121, c_hi: 250, i_lo: 301, i_hi: 400 }
+    - { c_lo: 251, c_hi: 500, i_lo: 401, i_hi: 500 }
+  pm10:
+    - { c_lo: 0, c_hi: 50, i_lo: 0, i_hi: 50 }
+    - { c_lo: 51, c_hi: 100, i_lo: 51, i_hi: 100 }
+    - { c_lo: 101, c_hi: 250, i_lo: 101, i_hi: 200 }
+    - { c_lo: 251, c_hi: 350, i_lo: 201, i_hi: 300 }
+    - { c_lo: 351, c_hi: 430, i_lo: 301, i_hi: 400 }
+    - { c_lo: 431, c_hi: 600, i_lo: 401, i_hi: 500 }
+
+# City-configurable heat alert thresholds (°C, daily maximum temperature).
+# Add a new profile here and reference it in config/cities.yaml to support more cities.
+heat:
+  ahmedabad_hap:
+    # AMC Heat Action Plan 2018, section IV.A, "Color Signals for Heat Alert" (printed p.2)
+    # Applied to the forecast daily maximum temperature
+    yellow_above_c: 41.0   # Yellow (Hot Day Advisory): above 41.0 up to 43.0
+    orange_above_c: 43.0   # Orange (Heat Alert Day): above 43.0 up to 44.9
+    red_above_c: 44.9      # Red (Extreme Heat Alert Day): above 44.9 (printed 45.0 and above)
+    source: "Ahmedabad Heat Action Plan 2018, AMC, section IV.A, printed p.2"
+
+# WHO UV Index bands used for sun-protection recommendations.
+uv:
+  high: 6
+  very_high: 8

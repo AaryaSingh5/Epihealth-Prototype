@@ -1,0 +1,10 @@
+default_city: ahmedabad
+
+cities:
+  ahmedabad:
+    display_name: Ahmedabad
+    lat: 23.0225
+    lon: 72.5714
+    radius_m: 25000
+    aqi_scale: cpcb
+    heat_thresholds: ahmedabad_hap
