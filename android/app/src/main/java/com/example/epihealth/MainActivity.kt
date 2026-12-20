@@ -126,9 +126,10 @@ class MainActivity : AppCompatActivity() {
                         appendLine("Heat alert: ${heatLevel.uppercase()}")
                     }
                     json.optJSONObject("air")?.let { air ->
+                        val aqiLabel = air.optString("aqi_label", json.optString("aqi_label", "indicative"))
                         appendLine(
                             "AQI ${air.getInt("aqi")} (${air.getString("category")}), " +
-                                "${air.getInt("stations_used")} stations"
+                                "${air.getInt("stations_used")} stations, $aqiLabel"
                         )
                     } ?: appendLine("Air quality: unavailable")
                     json.optJSONObject("weather")?.let { w ->
