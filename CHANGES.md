@@ -24,6 +24,9 @@ Existing fields are kept unchanged. Added to `/zone-status` and `air`:
 - `pollutants_used`: sorted list of contributing pollutants.
 - `dominant_pollutant`: pollutant with maximum sub-index (also present in `air`).
 - `exceeds_scale`: `true` if any pollutant reaches Severe lower bound with `severe_top_assumption: null`.
+- `newest_valid_reading_utc`: most recent valid hour used across all stations.
+- `oldest_valid_reading_utc`: oldest of the used stations' newest valid hours (shows station reporting spread).
+- Freshness follows the CPCB 16-hour rule over a 24-hour window (and the 6-hour rule over an 8-hour window for `o3` and `co` as our prototype assumption), with no separate 2-hour cutoff.
 
 ## Items Not Verified / Assumptions
 - **`FINAL-REPORT_AQI_.pdf` not present in workspace:** Could not copy it into `docs/sources/` or visually inspect PDF pages for **Tables 3.3, 3.4, 3.8, 3.9**, or **Section 3.5** / **Section 3.7** inside this sandbox.

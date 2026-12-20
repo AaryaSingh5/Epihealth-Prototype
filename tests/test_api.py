@@ -143,15 +143,23 @@ def test_both_sources_failing_returns_503(monkeypatch):
     assert r.status_code == 503
 
 
-def test_stale_only_readings_report_reason_and_are_not_cached(monkeypatch):
+def test_invalid_hour_readings_report_reason_and_are_not_cached(monkeypatch):
     _clear_caches()
     calls = {"aq": 0}
     old_iso = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat()
 
-    async def fake_aq_stale(lat, lon, radius_m=25000, max_stations=10, now=None):
+    async def fake_aq_invalid(lat, lon, radius_m=25000, max_stations=10, now=None):
         calls["aq"] += 1
         return (
-            [{"station_id": 1, "station_name": "Ahm-1", "parameter": "pm25", "value": 55.0, "utc": old_iso}],
+            [{
+                "station_id": 1,
+                "station_name": "Ahm-1",
+                "parameter": "pm25",
+                "value": 55.0,
+                "valid_hours": 15,
+                "min_hours_required": 16,
+                "utc": old_iso,
+            }],
             {"stations_found": 5, "stations_failed": 0, "radius_m": radius_m},
         )
 
@@ -164,7 +172,7 @@ def test_stale_only_readings_report_reason_and_are_not_cached(monkeypatch):
             "today_max_c": 28.0,
         }
 
-    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq_stale)
+    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq_invalid)
     monkeypatch.setattr(weather, "fetch_weather", fake_wx)
 
     r1 = client.get("/zone-status?lat=23.0225&lon=72.5714")
@@ -172,9 +180,9 @@ def test_stale_only_readings_report_reason_and_are_not_cached(monkeypatch):
     body = r1.json()
     assert body["air"] is None
     assert len(body["errors"]) == 1
-    assert "older than 2 hours" in body["errors"][0]
+    assert "CPCB valid-hour requirements" in body["errors"][0]
 
-    # Must retry OpenAQ on next request because stale-only data was not cached
+    # Must retry OpenAQ on next request because invalid-hour data was not cached
     client.get("/zone-status?lat=23.0225&lon=72.5714")
     assert calls["aq"] == 2
 

@@ -8,13 +8,12 @@ AHMEDABAD_HAP = {
 }
 
 
-def _air(category="Good", low_confidence=False, stations_used=5, stale=0):
+def _air(category="Good", low_confidence=False, stations_used=5):
     return {
         "aqi": 40,
         "category": category,
         "stations_used": stations_used,
         "low_confidence": low_confidence,
-        "stale_readings_dropped": stale,
     }
 
 
@@ -67,11 +66,11 @@ def test_missing_air_gives_actionable_recommendation():
 
 def test_poor_air_triggers_avoid_and_food_recs():
     wx = {"temp_c": 25.0, "today_max_c": 27.0, "uv_index": 1.0, "humidity_pct": 50}
-    res = build_status(_air("Poor", low_confidence=True, stations_used=1, stale=2), wx, _heat(wx["today_max_c"]))
+    res = build_status(_air("Poor", low_confidence=True, stations_used=1), wx, _heat(wx["today_max_c"]))
     assert res["level"] == 2
     assert any("N95" in r for r in res["recommendations"])
     assert any("vitamin C" in r for r in res["recommendations"])
-    assert len(res["notes"]) == 2
+    assert len(res["notes"]) == 1
 
 
 def test_moderate_air_and_high_uv():

@@ -26,25 +26,23 @@ def _meets_hour_rule(reading: dict, rules_cfg: dict) -> bool:
 def city_aqi(
     readings: list[dict],
     now: datetime,
-    max_age_minutes: int = 120,
     min_stations: int = 3,
 ) -> dict | None:
     """
     Aggregation method: **per-station AQI first, then median across stations**
     (NOT per-pollutant median across stations).
 
-    1. Drop stale readings (sensor freshness) and non-realtime pollutants (e.g., Pb).
-    2. Keep the newest reading per station per pollutant.
+    Freshness is defined solely by the CPCB valid-hour rules (no separate 2-hour cutoff):
+    1. Skip non-realtime pollutants (e.g., Pb) and readings that fail their valid-hour rule.
+    2. Keep the newest valid reading per station per pollutant.
     3. Compute one CPCB AQI per station across that station's valid pollutants.
     4. City AQI = median of the per-station AQIs (not the nearest station).
     """
-    cutoff = now - timedelta(minutes=max_age_minutes)
     thresholds = load_thresholds()
     cpcb_all = thresholds["cpcb_all"]
     rules_cfg = thresholds["cpcb_rules"]
 
     latest: dict[tuple, dict] = {}
-    stale_dropped = 0
     for r in readings:
         param = r.get("parameter")
         if param not in SUPPORTED_PARAMS:
@@ -52,17 +50,16 @@ def city_aqi(
         # Skip pollutants marked non-realtime in config (e.g. Pb: manual monitoring only)
         if not cpcb_all.get(param, {}).get("realtime_available", True):
             continue
-        ts = parse_ts(r["utc"])
-        if ts < cutoff:
-            stale_dropped += 1
+        if not _meets_hour_rule(r, rules_cfg):
             continue
+        ts = parse_ts(r["utc"])
         key = (r["station_id"], param)
         if key not in latest or ts > latest[key]["ts"]:
             latest[key] = {
                 "value": r["value"],
                 "ts": ts,
                 "station_name": r.get("station_name"),
-                "hour_ok": _meets_hour_rule(r, rules_cfg),
+                "hour_ok": True,
                 "averaging_used": r.get("averaging_used"),
             }
 
@@ -108,6 +105,9 @@ def city_aqi(
     pollutants_used = sorted(pollutant_hour_ok.keys())
     city_label = classify_aqi_label(pollutants_used, hour_validity=pollutant_hour_ok)
 
+    newest_utc = max(s["ts"] for s in station_results).isoformat()
+    oldest_utc = min(s["ts"] for s in station_results).isoformat()
+
     return {
         "aqi": city_value,
         "category": category(city_value),
@@ -116,9 +116,10 @@ def city_aqi(
         "pollutants_used": pollutants_used,
         "exceeds_scale": exceeds_scale_any,
         "stations_used": len(station_results),
-        "stale_readings_dropped": stale_dropped,
         "station_aqi_range": [min(aqis), max(aqis)],
-        "data_timestamp": max(s["ts"] for s in station_results).isoformat(),
+        "data_timestamp": newest_utc,
+        "newest_valid_reading_utc": newest_utc,
+        "oldest_valid_reading_utc": oldest_utc,
         "low_confidence": len(station_results) < min_stations,
         "stations": [
             {

@@ -17,17 +17,35 @@ def rd(station, param, value, minutes_ago, name=None, valid_hours=16, min_hours_
     }
 
 
-def test_stale_station_is_ignored_and_counted():
+def test_station_with_16_valid_hours_used_even_if_newest_is_5h_old():
     readings = [
-        rd(1, "pm25", 40, 10),     # fresh
-        rd(2, "pm25", 300, 600),   # 10 hours old, must be ignored
+        rd(1, "pm25", 40, 300, valid_hours=16, min_hours_required=16),  # 5 hours old, 16 valid hours -> used
+        rd(2, "pm25", 60, 30, valid_hours=18, min_hours_required=16),   # 30 min old, 18 valid hours -> used
     ]
     res = city_aqi(readings, NOW, min_stations=1)
-    assert res["stations_used"] == 1
-    assert res["stale_readings_dropped"] == 1
-    assert res["aqi"] == 66        # PM2.5 = 40 -> AQI 66 (I_LO' = 50)
-    assert res["dominant_pollutant"] == "pm25"
-    assert res["aqi_label"] == "indicative"
+    assert res is not None
+    assert res["stations_used"] == 2
+    assert res["oldest_valid_reading_utc"] == (NOW - timedelta(minutes=300)).isoformat()
+    assert res["newest_valid_reading_utc"] == (NOW - timedelta(minutes=30)).isoformat()
+
+
+def test_short_hour_readings_rejected_by_validity_rule():
+    readings = [
+        rd(1, "pm25", 40, 5, valid_hours=15, min_hours_required=16),  # 15/24 -> rejected
+        rd(1, "o3", 80, 5, valid_hours=5, min_hours_required=6),      # 5/8 -> rejected
+        rd(1, "co", 1.5, 5, valid_hours=5, min_hours_required=6),     # 5/8 -> rejected
+    ]
+    assert city_aqi(readings, NOW, min_stations=1) is None
+
+
+def test_o3_and_co_with_6_valid_hours_are_used():
+    readings = [
+        rd(1, "o3", 80, 180, valid_hours=6, min_hours_required=6),
+        rd(1, "co", 1.5, 180, valid_hours=6, min_hours_required=6),
+    ]
+    res = city_aqi(readings, NOW, min_stations=1)
+    assert res is not None
+    assert res["pollutants_used"] == ["co", "o3"]
 
 
 def test_city_value_is_median_not_nearest():
@@ -50,8 +68,8 @@ def test_low_confidence_with_few_stations():
     assert res["low_confidence"] is True
 
 
-def test_no_fresh_data_returns_none():
-    assert city_aqi([rd(1, "pm25", 40, 999)], NOW) is None
+def test_no_valid_data_returns_none():
+    assert city_aqi([rd(1, "pm25", 40, 5, valid_hours=15, min_hours_required=16)], NOW) is None
 
 
 def test_keeps_newest_reading_per_station_pollutant():

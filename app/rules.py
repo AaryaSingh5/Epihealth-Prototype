@@ -42,7 +42,7 @@ def build_status(air, wx, heat_info, uv_cfg: dict | None = None):
     if air is None:
         level = max(level, 1)
         notes.append(
-            "No fresh air-quality readings in the last 2 hours. "
+            "No air-quality readings met CPCB validity rules. "
             "Status is based on weather only."
         )
         recs.append(
@@ -52,12 +52,8 @@ def build_status(air, wx, heat_info, uv_cfg: dict | None = None):
     else:
         if air["low_confidence"]:
             notes.append(
-                f"Only {air['stations_used']} station(s) had fresh data. "
+                f"Only {air['stations_used']} station(s) had valid data. "
                 "Treat this reading as approximate."
-            )
-        if air.get("stale_readings_dropped"):
-            notes.append(
-                f"Dropped {air['stale_readings_dropped']} stale sensor reading(s) older than 2 hours."
             )
         cat = air["category"]
         if cat == "Moderate":
