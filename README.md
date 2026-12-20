@@ -84,29 +84,117 @@ python -m pytest -q
 
 The Android app is tested on an emulator only.
 
+![EpiHealth Android app on emulator](docs/screenshots/android_emulator.png)
+
 ## Sample response (Ahmedabad)
-Values captured from live OpenAQ v3 and Open-Meteo responses on `2026-12-19` (`GET /zone-status?lat=23.0225&lon=72.5714`), with `status.heat_alert_level` and `status.heat_alert_source` updated for the AMC HAP 2018 config:
+Captured from `GET /zone-status?lat=23.0225&lon=72.5714` on `2026-12-20`:
 
 ```json
 {
-  "city": "custom",
+  "city": "ahmedabad",
   "lat": 23.0225,
   "lon": 72.5714,
   "aqi_scale": "cpcb",
+  "aqi_label": "cpcb_method",
+  "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+  "dominant_pollutant": "pm10",
+  "exceeds_scale": false,
   "air": {
-    "aqi": 156,
+    "aqi": 102,
     "category": "Moderate",
     "dominant_pollutant": "pm10",
-    "stations_used": 10,
-    "station_aqi_range": [70, 213],
-    "data_timestamp": "2026-12-19T17:00:00+00:00",
-    "low_confidence": false
+    "aqi_label": "cpcb_method",
+    "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+    "exceeds_scale": false,
+    "stations_used": 6,
+    "station_aqi_range": [69, 158],
+    "data_timestamp": "2026-12-20T09:30:00+00:00",
+    "newest_valid_reading_utc": "2026-12-20T09:30:00+00:00",
+    "oldest_valid_reading_utc": "2026-12-20T08:30:00+00:00",
+    "low_confidence": false,
+    "stations": [
+      {
+        "station_id": 5057509,
+        "station_name": "IIMA Ventures",
+        "aqi": 69,
+        "dominant": "pm25",
+        "aqi_label": "indicative",
+        "pollutants_used": ["pm25"],
+        "exceeds_scale": false,
+        "timestamp": "2026-12-20T09:30:00+00:00"
+      },
+      {
+        "station_id": 5631,
+        "station_name": "Maninagar, Ahmedabad - GPCB",
+        "aqi": 99,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": ["co", "o3", "pm10", "pm25", "so2"],
+        "exceeds_scale": false,
+        "timestamp": "2026-12-20T08:30:00+00:00"
+      },
+      {
+        "station_id": 6942,
+        "station_name": "Phase-4 GIDC, Vatva - GPCB",
+        "aqi": 100,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "exceeds_scale": false,
+        "timestamp": "2026-12-20T08:30:00+00:00"
+      },
+      {
+        "station_id": 6937,
+        "station_name": "Sector-10, Gandhinagar - GPCB",
+        "aqi": 103,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "exceeds_scale": false,
+        "timestamp": "2026-12-20T08:30:00+00:00"
+      },
+      {
+        "station_id": 301387,
+        "station_name": "Raikhad, Ahmedabad - IITM",
+        "aqi": 105,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "exceeds_scale": false,
+        "timestamp": "2026-12-20T08:30:00+00:00"
+      },
+      {
+        "station_id": 227534,
+        "station_name": "Gyaspur, Ahmedabad - IITM",
+        "aqi": 158,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "exceeds_scale": false,
+        "timestamp": "2026-12-20T08:30:00+00:00"
+      }
+    ],
+    "stations_found": 8,
+    "stations_failed": 0,
+    "sensors_queried": 43,
+    "sensors_failed": 0,
+    "sensors_cached": 0,
+    "http_calls": 44,
+    "rate_limited_429": 0,
+    "skipped_units": [],
+    "radius_m": 25000,
+    "total_locations_checked": 14,
+    "pm_stations_available": 14
   },
   "weather": {
-    "temp_c": 21.8,
-    "today_max_c": 28.9,
-    "humidity_pct": 34,
-    "uv_index": 0.0
+    "time": "2026-12-20T15:45",
+    "temp_c": 29.3,
+    "apparent_temp_c": 27.9,
+    "humidity_pct": 23,
+    "uv_index": 1.85,
+    "today_max_c": 29.3,
+    "today_uv_max": 4.75,
+    "timezone": "Asia/Kolkata"
   },
   "status": {
     "level": 1,
@@ -119,7 +207,11 @@ Values captured from live OpenAQ v3 and Open-Meteo responses on `2026-12-19` (`G
       "Stay well hydrated and include vitamin C-rich fruits (amla, orange, guava) if sensitive to smog."
     ],
     "notes": []
-  }
+  },
+  "cache": { "air": true, "weather": true },
+  "errors": [],
+  "generated_at": "2026-12-20T10:15:33.468279+00:00",
+  "data_sources": ["OpenAQ v3", "Open-Meteo"]
 }
 ```
 
