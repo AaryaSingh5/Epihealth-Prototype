@@ -164,15 +164,15 @@ def test_all_eight_pollutant_breakpoint_edges(param, conc, expected_aqi, expecte
     assert detail["exceeds_scale"] is expected_exceeds
 
 
-def test_official_vs_indicative_gate():
+def test_cpcb_method_vs_indicative_gate():
     # 2 pollutants (even with PM) -> indicative
     two = overall_aqi({"pm25": 45, "no2": 50})
     assert two["aqi_label"] == "indicative"
     assert two["pollutants_used"] == ["no2", "pm25"]
 
-    # 3 pollutants with 1 PM -> official
+    # 3 pollutants with 1 PM -> cpcb_method
     three_with_pm = overall_aqi({"pm25": 45, "no2": 50, "o3": 60})
-    assert three_with_pm["aqi_label"] == "official"
+    assert three_with_pm["aqi_label"] == "cpcb_method"
     assert three_with_pm["pollutants_used"] == ["no2", "o3", "pm25"]
 
     # 3 pollutants without PM -> indicative
@@ -193,4 +193,4 @@ def test_dominant_pollutant_selection_across_gases_and_pm():
     res = overall_aqi({"pm25": 45, "no2": 280, "co": 1.0, "o3": 100})
     assert res["aqi"] == 300
     assert res["dominant_pollutant"] == "no2"
-    assert res["aqi_label"] == "official"
+    assert res["aqi_label"] == "cpcb_method"

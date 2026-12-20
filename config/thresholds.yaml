@@ -153,8 +153,8 @@ cpcb_all:
 
 cpcb_rules:
   ilo_minus_one_above: 50           # Section 3.5 (PDF page unverified): subtract 1 from I_LO if I_LO > 50
-  min_pollutants_official: 3        # Foreword (PDF p. 3) & Section 3.7 (Report p. 44 / PDF page unverified)
-  require_pm_for_official: true     # At least one of PM2.5 or PM10 required for official AQI
+  min_pollutants_cpcb_method: 3     # Foreword (PDF p. 3) & Section 3.7 (Report p. 44 / PDF page unverified)
+  require_pm_for_cpcb_method: true  # At least one of PM2.5 or PM10 required for cpcb_method label
   min_hours_24h: 16                 # Section 3.7 (Report p. 44 / PDF page unverified)
   min_hours_8h: 6                   # Prototype assumption (NOT in CPCB PDF); label clearly in README
 

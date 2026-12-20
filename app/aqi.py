@@ -118,10 +118,10 @@ def classify_aqi_label(
     pollutants_used: list[str] | set[str],
     hour_validity: dict[str, bool] | None = None,
 ) -> str:
-    """Return 'official' only if >=3 valid pollutants, >=1 PM, and all meet hour rules."""
+    """Return 'cpcb_method' only if >=3 valid pollutants, >=1 PM, and all meet hour rules."""
     rules_cfg = load_thresholds()["cpcb_rules"]
-    min_pollutants = int(rules_cfg["min_pollutants_official"])
-    require_pm = bool(rules_cfg["require_pm_for_official"])
+    min_pollutants = int(rules_cfg["min_pollutants_cpcb_method"])
+    require_pm = bool(rules_cfg["require_pm_for_cpcb_method"])
 
     used = set(pollutants_used)
     if hour_validity is not None:
@@ -130,7 +130,7 @@ def classify_aqi_label(
 
     has_count = len(used) >= min_pollutants
     has_pm = (not require_pm) or bool(used & PM_POLLUTANTS)
-    return "official" if (has_count and has_pm) else "indicative"
+    return "cpcb_method" if (has_count and has_pm) else "indicative"
 
 
 def overall_aqi(

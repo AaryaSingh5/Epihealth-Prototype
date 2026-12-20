@@ -13,7 +13,7 @@ The backend on branch `all-pollutants` computes CPCB sub-indices across up to al
 - **Averaging periods:** `24h` mean for `pm25`, `pm10`, `no2`, `so2`, `nh3`, and `pb` (requiring ≥16 valid hours per CPCB report Section 3.7); `8h` mean for `o3` and `co` (requiring ≥6 valid hours — **prototype assumption**, not in the 2014 CPCB PDF). For `o3`, if the 8h mean exceeds `208 µg/m³`, the latest 1h value is used (Table 3.11 footnote).
 - **Sub-index formula:** Uses CPCB report Section 3.5 (`I_LO' = I_LO - 1` when `I_LO > 50`, integer `B_LO`). Note: the CPCB *About National AQI* sheet example omits the `-1` adjustment, differing by 1 point (PM2.5 at 31/45/60 gives `50`/`74`/`100` under the report rule vs. `51`/`75`/`100` on the About sheet).
 - **Rounding assumption:** Concentrations are rounded half-up to table precision (`0` decimals for PM10, PM2.5, NO2, SO2, O3, NH3; `1` decimal for CO and Pb) before band lookup (**prototype assumption**).
-- **Official vs. indicative:** Labelled `"official"` only when ≥3 valid pollutants are present, ≥1 is PM2.5 or PM10, and each meets its valid-hour rule; otherwise `"indicative"`.
+- **`cpcb_method` vs. `indicative`:** Labelled `"cpcb_method"` only when ≥3 valid pollutants are present, ≥1 is PM2.5 or PM10, and each meets its valid-hour rule; otherwise `"indicative"`.
 - **Units:** `co` in OpenAQ `µg/m³` is scaled by `÷ 1000` to `mg/m³`. Sensors reporting `ppb` or `ppm` are skipped and logged because the CPCB reference temperature/pressure is not confirmed in the 2014 report.
 
 ## Heat thresholds

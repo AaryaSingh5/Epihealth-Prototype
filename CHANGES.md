@@ -1,6 +1,6 @@
 # CHANGES (`all-pollutants` branch)
 
-Extends the prototype backend from PM-only latest-hour AQI to all eight CPCB National AQI pollutants using `/v3/sensors/{id}/hours`, per-sensor 15-minute caching, unit conversion (`µg/m³` / `mg/m³`), the Section 3.5 `I_LO - 1` rule, and the official/indicative gate. Heat logic (AMC HAP 2018), Android app, and `main` branch are unchanged.
+Extends the prototype backend from PM-only latest-hour AQI to all eight CPCB National AQI pollutants using `/v3/sensors/{id}/hours`, per-sensor 15-minute caching, unit conversion (`µg/m³` / `mg/m³`), the Section 3.5 `I_LO - 1` rule, and the `cpcb_method`/`indicative` gate. Heat logic (AMC HAP 2018), Android app, and `main` branch are unchanged.
 
 ## New CPCB Breakpoints (`config/thresholds.yaml` → `cpcb_all`)
 
@@ -20,7 +20,7 @@ Severe lower bounds start just above the previous band's upper bound (`Table 3.1
 
 ## Backward-Compatible API Additions
 Existing fields are kept unchanged. Added to `/zone-status` and `air`:
-- `aqi_label`: `"official"` (≥3 valid pollutants, ≥1 PM, all meeting hour rules) or `"indicative"`.
+- `aqi_label`: `"cpcb_method"` (≥3 valid pollutants, ≥1 PM, all meeting hour rules) or `"indicative"`.
 - `pollutants_used`: sorted list of contributing pollutants.
 - `dominant_pollutant`: pollutant with maximum sub-index (also present in `air`).
 - `exceeds_scale`: `true` if any pollutant reaches Severe lower bound with `severe_top_assumption: null`.

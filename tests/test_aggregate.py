@@ -63,12 +63,12 @@ def test_keeps_newest_reading_per_station_pollutant():
     assert res["aqi"] == 66
 
 
-def test_official_gate_with_hour_validity():
+def test_cpcb_method_gate_with_hour_validity():
     readings = [
         rd(1, "pm25", 45, 5, valid_hours=16, min_hours_required=16),
         rd(1, "no2", 50, 5, valid_hours=16, min_hours_required=16),
         rd(1, "o3", 80, 5, valid_hours=6, min_hours_required=6),
     ]
     res = city_aqi(readings, NOW, min_stations=1)
-    assert res["aqi_label"] == "official"
+    assert res["aqi_label"] == "cpcb_method"
     assert res["pollutants_used"] == ["no2", "o3", "pm25"]

@@ -19,7 +19,7 @@ def _meets_hour_rule(reading: dict, rules_cfg: dict) -> bool:
     min_req = reading.get("min_hours_required")
     if valid_hours is not None and min_req is not None:
         return valid_hours >= min_req
-    # Legacy readings without hour metadata do not qualify as "official"
+    # Legacy readings without hour metadata do not qualify as "cpcb_method"
     return False
 
 
