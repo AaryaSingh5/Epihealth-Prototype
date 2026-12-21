@@ -37,6 +37,17 @@ Heat colours follow the Ahmedabad Heat Action Plan 2018 (AMC), section IV.A, "Co
 
 The prototype applies these to the Open-Meteo forecast daily maximum. Values between printed ranges go to the higher colour.
 
+## Highlights
+
+- CPCB method across eight pollutants. Sub-indices for PM2.5, PM10, NO₂, SO₂, O₃, CO, NH₃ and Pb, using CPCB breakpoints from Table 3.11 and the Section 3.5 formula, with the −1 adjustment.
+- Validity rules from the CPCB report. 16 valid hours in 24 for the 24-hour pollutants (PDF p.46). For O₃ and CO, 6 valid hours in 8 is our assumption, labelled as such. O₃ switches to its 1-hour value above 208 µg/m³.
+- Honest labels. Results show cpcb_method only when at least three pollutants are valid and one is PM2.5 or PM10. Otherwise they show indicative.
+- Per-station detail. Each station's name, AQI, dominant pollutant and time of its newest valid reading, with the newest and oldest times for the whole city.
+- Controlled data fetching. Hourly data is fetched for up to 8 stations, with 15-minute per-sensor caching. - The live run made 44 OpenAQ calls and no rate-limited responses.
+- AMC heat colours. White, yellow, orange and red from the Ahmedabad Heat Action Plan 2018, applied to the forecast daily maximum.
+- Configuration, not code, for each city. Stations, coordinates and heat plans sit in config/.
+- Android screen with a one-time GPS fix. Shows the zone status, a plain-language meaning, the air and heat details, and advice. It doesn't track location in the background.
+
 ## Known Limitations
 - **Weighting:** all stations count equally, including non-regulatory sensors. IIMA Ventures, for example, reports PM2.5 only.
 - **Station cap:** 8 stations are used for hourly data. This limits OpenAQ calls and has not been tested against using all 14.
