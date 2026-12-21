@@ -1,4 +1,4 @@
-package com.example.epihealth
+﻿package com.example.epihealth
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -203,11 +203,21 @@ class MainActivity : AppCompatActivity() {
 
                 val status = json.getJSONObject("status")
                 val label = status.getString("label")
-                val color = when (label) {
+                val zoneColor = when (label) {
                     "Safe" -> colorSafe
                     "Caution" -> colorCaution
                     else -> colorAvoid
                 }
+
+                val air = json.optJSONObject("air")
+                val overallMissing = air != null && air.isNull("aqi")
+
+                val headlineText = if (overallMissing) "Partial air data" else label
+                val headlineColor = if (overallMissing) colorMuted else zoneColor
+                val meaningText = if (overallMissing)
+                    "Overall AQI needs at least three pollutants. Individual values are shown below."
+                else
+                    meaningFor(label)
 
                 val istZone = ZoneId.of("Asia/Kolkata")
                 val istFormatter = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH)
@@ -219,11 +229,30 @@ class MainActivity : AppCompatActivity() {
                         rawUtc
                     }
 
+                val labelText = when (air?.optString("aqi_label")) {
+                    "cpcb_method" -> "CPCB method, not an official reading"
+                    "indicative" -> "indicative, fewer than 3 pollutants"
+                    else -> "label unknown"
+                }
+
                 val details = buildString {
-                    val air = json.optJSONObject("air")
-                    if (air != null) {
-                        appendLine("Air: ${air.getString("category")} (AQI ${air.getInt("aqi")}), 24-hour average, indicative PM-based")
+                    if (air == null) {
+                        appendLine("Air: unavailable")
+                    } else if (overallMissing) {
+                        appendLine("Overall AQI cannot be calculated: fewer than three pollutants available.")
+                        air.optJSONObject("sub_indices")?.let { subs ->
+                            appendLine("Individual pollutant values:")
+                            subs.keys().forEach { k ->
+                                appendLine("${k.uppercase()} sub-index: ${subs.getInt(k)}")
+                            }
+                        }
                         appendLine("${air.getInt("stations_used")} stations")
+                    } else {
+                        appendLine("Air: ${air.getString("category")} (AQI ${air.getInt("aqi")}), 24-hour average, $labelText")
+                        appendLine("${air.getInt("stations_used")} stations")
+                    }
+
+                    if (air != null) {
                         val newestRaw = air.optString("newest_valid_reading_utc", "")
                         if (newestRaw.isNotBlank()) {
                             appendLine("Data up to ${formatIst(newestRaw)}")
@@ -239,12 +268,11 @@ class MainActivity : AppCompatActivity() {
                                     appendLine("Stations report at different times, between ${formatIst(oldestRaw)} and ${formatIst(newestRaw)}.")
                                 }
                             } catch (_: Exception) {
-                                // Omit spread note if timestamps cannot be compared
+                                // Omit the spread note if the timestamps cannot be compared
                             }
                         }
-                    } else {
-                        appendLine("Air: unavailable")
                     }
+
                     json.optJSONObject("weather")?.let { w ->
                         appendLine("Temperature: ${w.getDouble("temp_c")} °C")
                     }
@@ -262,10 +290,10 @@ class MainActivity : AppCompatActivity() {
                 }.trim()
 
                 Zone(
-                    headline = label,
-                    color = color,
+                    headline = headlineText,
+                    color = headlineColor,
                     subline = placeLabel(json.optString("city"), lat, lon),
-                    meaning = meaningFor(label),
+                    meaning = meaningText,
                     details = details,
                     advice = advice,
                     notes = notes
