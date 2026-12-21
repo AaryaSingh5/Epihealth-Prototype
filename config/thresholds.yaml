@@ -17,6 +17,147 @@ cpcb:
     - { c_lo: 351, c_hi: 430, i_lo: 301, i_hi: 400 }
     - { c_lo: 431, c_hi: 600, i_lo: 401, i_hi: 500 }
 
+# CPCB National AQI breakpoints for all 8 pollutants (branch: all-pollutants).
+# Added under `cpcb_all` so the existing PM-only `cpcb` block above stays unchanged.
+#
+# Primary summary source: CPCB National AQI Report (2014), FINAL-REPORT_AQI_.pdf,
+#   Table 3.11 (PDF p. 37 / printed p. 35).
+# Individual pollutant table citations are listed on each entry below.
+# Note: Save FINAL-REPORT_AQI_.pdf to docs/sources/FINAL-REPORT_AQI_.pdf (not yet present
+#   inside this repo). Page references for Tables 3.3, 3.4, 3.8, 3.9 and Section 3.5
+#   could not be directly verified from the PDF file here and are marked accordingly.
+#
+# Severe starts above previous upper bound; Table 3.11 writes 'X+'.
+# Severe has no upper concentration ceiling in the report; `severe_top_assumption: null`
+#   is set explicitly per pollutant (do not invent a ceiling).
+# Note on text vs. table discrepancies reported from PDF audit:
+#   - O3 body text p. 31 says 200/250 vs. Table 3.8 & Table 3.11 (168/208) -> Table 3.11 used.
+#   - SO2 body text p. 33 says 365 vs. Table 3.9 & Table 3.11 (380) -> Table 3.11 used.
+cpcb_all:
+  pm10:
+    unit: "µg/m³"
+    averaging_period: "24h"
+    rounding_decimals: 0   # prototype assumption: round to table precision (integer)
+    severe_top_assumption: null
+    source: "Table 3.5 (PDF p. 31 / printed p. 29); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 50, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 51, c_hi: 100, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 101, c_hi: 250, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 251, c_hi: 350, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 351, c_hi: 430, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '430+'
+      - { category: "Severe", c_lo: 431, c_hi: null, i_lo: 401, i_hi: 500 }
+  pm25:
+    unit: "µg/m³"
+    averaging_period: "24h"
+    rounding_decimals: 0   # prototype assumption: round to table precision (integer)
+    severe_top_assumption: null
+    source: "Table 3.6 (PDF p. 32 / printed p. 30); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 30, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 31, c_hi: 60, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 61, c_hi: 90, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 91, c_hi: 120, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 121, c_hi: 250, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '250+'
+      - { category: "Severe", c_lo: 251, c_hi: null, i_lo: 401, i_hi: 500 }
+  no2:
+    unit: "µg/m³"
+    averaging_period: "24h"
+    rounding_decimals: 0   # prototype assumption: round to table precision (integer)
+    severe_top_assumption: null
+    source: "Table 3.4 (printed p. 26; PDF page unverified); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 40, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 41, c_hi: 80, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 81, c_hi: 180, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 181, c_hi: 280, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 281, c_hi: 400, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '400+'
+      - { category: "Severe", c_lo: 401, c_hi: null, i_lo: 401, i_hi: 500 }
+  o3:
+    unit: "µg/m³"
+    averaging_period: "8h"
+    high_conc_averaging_period: "1h"   # Table 3.11 footnote: 1-hr values above 208 µg/m³
+    high_conc_threshold: 208
+    rounding_decimals: 0   # prototype assumption: round to table precision (integer)
+    severe_top_assumption: null
+    source: "Table 3.8 (printed p. 32; PDF page unverified); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 50, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 51, c_hi: 100, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 101, c_hi: 168, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 169, c_hi: 208, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 209, c_hi: 748, i_lo: 301, i_hi: 400 }  # 1-hr monitoring*
+      # Severe starts above previous upper bound; Table 3.11 writes '748+' (1-hr monitoring*)
+      - { category: "Severe", c_lo: 749, c_hi: null, i_lo: 401, i_hi: 500 }
+  co:
+    unit: "mg/m³"
+    averaging_period: "8h"
+    rounding_decimals: 1   # prototype assumption: round to table precision (one decimal)
+    severe_top_assumption: null
+    source: "Table 3.3 (printed p. 24; PDF page unverified); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 1.0, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 1.1, c_hi: 2.0, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 2.1, c_hi: 10, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 10.1, c_hi: 17, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 17.1, c_hi: 34, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '34+'
+      - { category: "Severe", c_lo: 34.1, c_hi: null, i_lo: 401, i_hi: 500 }
+  so2:
+    unit: "µg/m³"
+    averaging_period: "24h"
+    rounding_decimals: 0   # prototype assumption: round to table precision (integer)
+    severe_top_assumption: null
+    source: "Table 3.9 (printed p. 33; PDF page unverified); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 40, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 41, c_hi: 80, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 81, c_hi: 380, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 381, c_hi: 800, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 801, c_hi: 1600, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '1600+'
+      - { category: "Severe", c_lo: 1601, c_hi: null, i_lo: 401, i_hi: 500 }
+  nh3:
+    unit: "µg/m³"
+    averaging_period: "24h"
+    rounding_decimals: 0   # prototype assumption: round to table precision (integer)
+    severe_top_assumption: null
+    source: "Table 3.10 (PDF p. 37 / printed p. 35); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      - { category: "Good", c_lo: 0, c_hi: 200, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 201, c_hi: 400, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 401, c_hi: 800, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 801, c_hi: 1200, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 1201, c_hi: 1800, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '1800+'
+      - { category: "Severe", c_lo: 1801, c_hi: null, i_lo: 401, i_hi: 500 }
+  pb:
+    unit: "µg/m³"
+    averaging_period: "24h"
+    realtime_available: false  # Report Sec 3.1 / 3.3.6 / 3.9: manual monitoring only
+    rounding_decimals: 1   # table bounds have 1 decimal place (0.5, 0.6, ..., 3.5, 3.6)
+    severe_top_assumption: null
+    source: "Table 3.10 (PDF p. 37 / printed p. 35); Table 3.11 (PDF p. 37 / printed p. 35)"
+    bands:
+      # Gap between Good (0.5) and Satisfactory (0.6): e.g. 0.55 rounds to 1 decimal (prototype assumption)
+      - { category: "Good", c_lo: 0, c_hi: 0.5, i_lo: 0, i_hi: 50 }
+      - { category: "Satisfactory", c_lo: 0.6, c_hi: 1.0, i_lo: 51, i_hi: 100 }
+      - { category: "Moderate", c_lo: 1.1, c_hi: 2.0, i_lo: 101, i_hi: 200 }
+      - { category: "Poor", c_lo: 2.1, c_hi: 3.0, i_lo: 201, i_hi: 300 }
+      - { category: "Very Poor", c_lo: 3.1, c_hi: 3.5, i_lo: 301, i_hi: 400 }
+      # Severe starts above previous upper bound; Table 3.11 writes '3.5+'
+      - { category: "Severe", c_lo: 3.6, c_hi: null, i_lo: 401, i_hi: 500 }
+
+cpcb_rules:
+  ilo_minus_one_above: 50           # Section 3.5 (PDF page unverified): subtract 1 from I_LO if I_LO > 50
+  min_pollutants_cpcb_method: 3     # Foreword (PDF p. 3) & Section 3.7 (Report p. 44 / PDF page unverified)
+  require_pm_for_cpcb_method: true  # At least one of PM2.5 or PM10 required for cpcb_method label
+  min_hours_24h: 16                 # Section 3.7 (Report p. 44 / PDF page unverified)
+  min_hours_8h: 6                   # Prototype assumption (NOT in CPCB PDF); label clearly in README
+
 # City-configurable heat alert thresholds (°C, daily maximum temperature).
 # Add a new profile here and reference it in config/cities.yaml to support more cities.
 heat:

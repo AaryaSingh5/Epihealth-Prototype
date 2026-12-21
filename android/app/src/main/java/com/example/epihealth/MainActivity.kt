@@ -3,10 +3,14 @@ package com.example.epihealth
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -23,138 +27,301 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    // Use 10.0.2.2 on an Android emulator without adb reverse.
-    // With a physical device or emulator + `adb reverse tcp:8000 tcp:8000`, keep 127.0.0.1.
+    // Emulator reaches the PC through: adb reverse tcp:8000 tcp:8000
     private val backendUrl = "http://127.0.0.1:8000"
 
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private lateinit var output: TextView
+
+    private val colorSafe = 0xFF2E7D32.toInt()
+    private val colorCaution = 0xFFEF6C00.toInt()
+    private val colorAvoid = 0xFFC62828.toInt()
+    private val colorText = 0xFF212121.toInt()
+    private val colorMuted = 0xFF757575.toInt()
+
+    private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+    private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+    private data class Zone(
+        val headline: String,
+        val color: Int,
+        val subline: String,
+        val meaning: String,
+        val details: String,
+        val advice: String,
+        val notes: String
+    )
+
+    private lateinit var headline: TextView
+    private lateinit var subline: TextView
+    private lateinit var meaning: TextView
+    private lateinit var details: TextView
+    private lateinit var advice: TextView
+    private lateinit var notes: TextView
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        if (grants.values.any { it }) fetchZoneForCurrentLocation()
-        else output.text = "Location permission denied. Enable it in app settings."
+        if (grants.values.any { it }) fetchZone()
+        else showZone(
+            Zone(
+                headline = "Location permission denied",
+                color = colorAvoid,
+                subline = "",
+                meaning = "",
+                details = "",
+                advice = "",
+                notes = "Allow location for this app in Android settings."
+            )
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val pad = dp(20)
 
-        output = TextView(this).apply {
-            textSize = 16f
-            setPadding(0, 32, 0, 0)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(0xFFF4F6F8.toInt())
         }
+
+        root.addView(tv(12f, colorMuted, bold = true).apply { text = "EPIHEALTH" })
+
         val button = Button(this).apply {
             text = "Check my zone"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            background = rounded(0xFF1565C0.toInt(), dp(12))
             setOnClickListener { requestAndCheck() }
         }
-        setContentView(LinearLayout(this).apply {
+        root.addView(button, lp(MATCH, dp(52), top = dp(12)))
+
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 120, 48, 48)
-            addView(button, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(output)
-        })
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = rounded(Color.WHITE, dp(14))
+        }
+        headline = tv(28f, colorText, bold = true)
+        subline = tv(14f, colorMuted, bold = false)
+        meaning = tv(15f, colorText, bold = false)
+        details = tv(16f, colorText, bold = false)
+        card.addView(headline)
+        card.addView(subline, lp(WRAP, WRAP, top = dp(2)))
+        card.addView(meaning, lp(WRAP, WRAP, top = dp(10)))
+        card.addView(details, lp(WRAP, WRAP, top = dp(12)))
+        root.addView(card, lp(MATCH, WRAP, top = dp(16)))
+
+        advice = tv(15f, colorText, bold = false)
+        root.addView(advice, lp(MATCH, WRAP, top = dp(16)))
+
+        notes = tv(13f, colorMuted, bold = false)
+        root.addView(notes, lp(MATCH, WRAP, top = dp(12)))
+
+        setContentView(ScrollView(this).apply { addView(root) })
+        showZone(
+            Zone(
+                headline = "Ready",
+                color = colorText,
+                subline = "",
+                meaning = "Tap the button to check the air and heat where you are.",
+                details = "",
+                advice = "",
+                notes = ""
+            )
+        )
     }
 
     private fun requestAndCheck() {
-        val hasFine = ContextCompat.checkSelfPermission(
+        val ok = ContextCompat.checkSelfPermission(
             this, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasFine || hasCoarse) fetchZoneForCurrentLocation()
+        if (ok) fetchZone()
         else permissionLauncher.launch(
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         )
     }
 
     @SuppressLint("MissingPermission")
-    private fun fetchZoneForCurrentLocation() {
-        output.text = "Getting GPS fix..."
+    private fun fetchZone() {
+        showZone(Zone("Finding your location…", colorText, "", "", "", "", ""))
         fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
             .addOnSuccessListener { loc ->
                 if (loc == null) {
-                    output.text = "No GPS fix. Set the emulator location and try again."
+                    showZone(
+                        Zone(
+                            headline = "No GPS fix",
+                            color = colorAvoid,
+                            subline = "",
+                            meaning = "",
+                            details = "",
+                            advice = "",
+                            notes = "Set the emulator location (⋮ → Location) and try again."
+                        )
+                    )
                 } else {
-                    output.text = "GPS: ${loc.latitude}, ${loc.longitude}\nChecking zone..."
+                    showZone(Zone("Checking zone…", colorText, "", "", "", "", ""))
                     scope.launch {
-                        output.text = fetchZoneStatus(loc.latitude, loc.longitude)
+                        showZone(fetchZoneStatus(loc.latitude, loc.longitude))
                     }
                 }
             }
-            .addOnFailureListener { output.text = "GPS error: ${it.message}" }
+            .addOnFailureListener {
+                showZone(
+                    Zone("GPS error", colorAvoid, "", "", "", "", it.message ?: "")
+                )
+            }
     }
 
-    private suspend fun fetchZoneStatus(lat: Double, lon: Double): String =
+    private fun showZone(z: Zone) {
+        headline.text = z.headline
+        headline.setTextColor(z.color)
+        subline.text = z.subline
+        meaning.text = z.meaning
+        details.text = z.details
+        advice.text = z.advice
+        notes.text = z.notes
+    }
+
+    private suspend fun fetchZoneStatus(lat: Double, lon: Double): Zone =
         withContext(Dispatchers.IO) {
-            var conn: HttpURLConnection? = null
             try {
-                conn = (URL("$backendUrl/zone-status?lat=$lat&lon=$lon")
-                    .openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15_000
-                    readTimeout = 60_000
-                }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val conn = URL("$backendUrl/zone-status?lat=$lat&lon=$lon")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 60_000
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
 
-                if (code !in 200..299) {
-                    val detail = try {
-                        JSONObject(body).opt("detail")?.toString() ?: body
-                    } catch (_: Exception) {
-                        body
-                    }
-                    return@withContext "Backend error ($code): $detail"
-                }
-
-                val json = JSONObject(body)
                 val status = json.getJSONObject("status")
-                val recs = status.getJSONArray("recommendations")
-                val notes = status.optJSONArray("notes")
-                val errors = json.optJSONArray("errors")
-
-                buildString {
-                    appendLine("Zone status: ${status.getString("label")}")
-                    val heatLevel = status.optString("heat_alert_level", "white")
-                    if (heatLevel != "white" && heatLevel != "unknown" && heatLevel != "none") {
-                        appendLine("Heat alert: ${heatLevel.uppercase()}")
-                    }
-                    json.optJSONObject("air")?.let { air ->
-                        appendLine(
-                            "AQI ${air.getInt("aqi")} (${air.getString("category")}), " +
-                                "${air.getInt("stations_used")} stations"
-                        )
-                    } ?: appendLine("Air quality: unavailable")
-                    json.optJSONObject("weather")?.let { w ->
-                        val temp = if (w.isNull("temp_c")) "N/A" else "${w.getDouble("temp_c")} °C"
-                        val uv = if (w.isNull("uv_index")) "N/A" else w.getDouble("uv_index").toString()
-                        appendLine("Temp $temp, UV $uv")
-                    }
-                    appendLine()
-                    appendLine("Advice:")
-                    for (i in 0 until recs.length()) appendLine("• ${recs.getString(i)}")
-                    if (notes != null && notes.length() > 0) {
-                        appendLine()
-                        appendLine("Notes:")
-                        for (i in 0 until notes.length()) appendLine("• ${notes.getString(i)}")
-                    }
-                    if (errors != null && errors.length() > 0) {
-                        appendLine()
-                        appendLine("Data issues:")
-                        for (i in 0 until errors.length()) appendLine("• ${errors.getString(i)}")
-                    }
+                val label = status.getString("label")
+                val color = when (label) {
+                    "Safe" -> colorSafe
+                    "Caution" -> colorCaution
+                    else -> colorAvoid
                 }
+
+                val istZone = ZoneId.of("Asia/Kolkata")
+                val istFormatter = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH)
+
+                fun formatIst(rawUtc: String): String =
+                    try {
+                        "${istFormatter.format(Instant.parse(rawUtc).atZone(istZone))} IST"
+                    } catch (_: Exception) {
+                        rawUtc
+                    }
+
+                val details = buildString {
+                    val air = json.optJSONObject("air")
+                    if (air != null) {
+                        appendLine("Air: ${air.getString("category")} (AQI ${air.getInt("aqi")}), 24-hour average, indicative PM-based")
+                        appendLine("${air.getInt("stations_used")} stations")
+                        val newestRaw = air.optString("newest_valid_reading_utc", "")
+                        if (newestRaw.isNotBlank()) {
+                            appendLine("Data up to ${formatIst(newestRaw)}")
+                        }
+                        val oldestRaw = air.optString("oldest_valid_reading_utc", "")
+                        if (newestRaw.isNotBlank() && oldestRaw.isNotBlank()) {
+                            try {
+                                val diffMin = Duration.between(
+                                    Instant.parse(oldestRaw),
+                                    Instant.parse(newestRaw)
+                                ).abs().toMinutes()
+                                if (diffMin > 60) {
+                                    appendLine("Stations report at different times, between ${formatIst(oldestRaw)} and ${formatIst(newestRaw)}.")
+                                }
+                            } catch (_: Exception) {
+                                // Omit spread note if timestamps cannot be compared
+                            }
+                        }
+                    } else {
+                        appendLine("Air: unavailable")
+                    }
+                    json.optJSONObject("weather")?.let { w ->
+                        appendLine("Temperature: ${w.getDouble("temp_c")} °C")
+                    }
+                    appendLine("Heat: ${heatLabel(status.optString("heat_alert_level"))}")
+                }.trim()
+
+                val recs = status.getJSONArray("recommendations")
+                val advice = buildString {
+                    for (i in 0 until recs.length()) appendLine("• ${recs.getString(i)}")
+                }.trim()
+
+                val notesArr = status.optJSONArray("notes")
+                val notes = if (notesArr == null) "" else buildString {
+                    for (i in 0 until notesArr.length()) appendLine(notesArr.getString(i))
+                }.trim()
+
+                Zone(
+                    headline = label,
+                    color = color,
+                    subline = placeLabel(json.optString("city"), lat, lon),
+                    meaning = meaningFor(label),
+                    details = details,
+                    advice = advice,
+                    notes = notes
+                )
             } catch (e: Exception) {
-                "Request failed: ${e.message}\n(Is the backend running on port 8000?)"
-            } finally {
-                conn?.disconnect()
+                Zone(
+                    headline = "Could not reach the backend",
+                    color = colorAvoid,
+                    subline = "",
+                    meaning = "",
+                    details = "Technical: ${e.message}",
+                    advice = "",
+                    notes = "Fix: make sure uvicorn is running, then run\nadb reverse tcp:8000 tcp:8000\nand tap again."
+                )
             }
+        }
+
+    private fun meaningFor(label: String): String = when (label) {
+        "Safe" -> "Normal outdoor activity is fine."
+        "Caution" -> "People with asthma or heart disease, children and older adults should reduce long or heavy outdoor activity."
+        else -> "Everyone should avoid heavy outdoor activity. Sensitive people should stay indoors."
+    }
+
+    private fun placeLabel(city: String?, lat: Double, lon: Double): String {
+        val coords = "%.4f, %.4f".format(lat, lon)
+        return if (city.isNullOrBlank() || city == "custom") {
+            "Ahmedabad area · $coords"
+        } else {
+            "${city.replaceFirstChar { it.uppercase() }} · $coords"
+        }
+    }
+
+    private fun heatLabel(colour: String?): String = when (colour) {
+        "white" -> "no heat alert"
+        "yellow" -> "hot day advisory"
+        "orange" -> "heat alert day"
+        "red" -> "extreme heat alert day"
+        else -> "unknown"
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun tv(size: Float, color: Int, bold: Boolean): TextView = TextView(this).apply {
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setLineSpacing(0f, 1.15f)
+    }
+
+    private fun lp(w: Int, h: Int, top: Int = 0): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(w, h).apply { topMargin = top }
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
         }
 
     override fun onDestroy() {

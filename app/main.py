@@ -87,7 +87,9 @@ async def zone_status(
     else:
         air = None
         try:
-            readings, aq_meta = await openaq.fetch_readings(lat, lon, radius_m=radius_m)
+            readings, aq_meta = await openaq.fetch_hourly_readings(
+                lat, lon, radius_m=radius_m, now=now
+            )
             all_failed = (
                 aq_meta["stations_found"] > 0
                 and aq_meta["stations_failed"] == aq_meta["stations_found"]
@@ -116,20 +118,10 @@ async def zone_status(
     if air is not None:
         air.update(aq_meta)
     elif readings:
-        newest_ts = max(
-            (aggregate.parse_ts(r["utc"]) for r in readings if r.get("utc")),
-            default=None,
+        errors.append(
+            f"air quality: {len(readings)} reading(s) from {aq_meta['stations_found']} station(s) "
+            "did not meet CPCB valid-hour requirements"
         )
-        if newest_ts is not None:
-            age_min = round((now - newest_ts).total_seconds() / 60)
-            errors.append(
-                f"air quality: {len(readings)} reading(s) from {aq_meta['stations_found']} station(s) "
-                f"were all older than 2 hours (newest: {newest_ts.isoformat()}, {age_min} min ago)"
-            )
-        else:
-            errors.append(
-                f"air quality: {len(readings)} reading(s) returned but none had valid PM2.5/PM10 values"
-            )
 
     # Weather (cached)
     wx_cached_flag = False
@@ -157,6 +149,10 @@ async def zone_status(
         "lat": lat,
         "lon": lon,
         "aqi_scale": cfg["aqi_scale"],
+        "aqi_label": air["aqi_label"] if air is not None else "indicative",
+        "pollutants_used": air["pollutants_used"] if air is not None else [],
+        "dominant_pollutant": air["dominant_pollutant"] if air is not None else None,
+        "exceeds_scale": air["exceeds_scale"] if air is not None else False,
         "air": air,
         "weather": wx,
         "status": status,

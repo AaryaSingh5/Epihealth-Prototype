@@ -11,7 +11,15 @@ client = TestClient(main.app)
 def _fresh_readings():
     now_iso = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
     return [
-        {"station_id": i, "station_name": f"Ahm-{i}", "parameter": "pm25", "value": val, "utc": now_iso}
+        {
+            "station_id": i,
+            "station_name": f"Ahm-{i}",
+            "parameter": "pm25",
+            "value": val,
+            "valid_hours": 16,
+            "min_hours_required": 16,
+            "utc": now_iso,
+        }
         for i, val in [(1, 35.0), (2, 55.0), (3, 75.0)]
     ]
 
@@ -42,7 +50,7 @@ def test_zone_status_default_ahmedabad_and_cache(monkeypatch):
     _clear_caches()
     calls = {"aq": 0, "wx": 0}
 
-    async def fake_aq(lat, lon, radius_m=25000, max_stations=10):
+    async def fake_aq(lat, lon, radius_m=25000, max_stations=10, now=None):
         calls["aq"] += 1
         return _fresh_readings(), {"stations_found": 3, "stations_failed": 0, "radius_m": radius_m}
 
@@ -59,7 +67,7 @@ def test_zone_status_default_ahmedabad_and_cache(monkeypatch):
             "timezone": "Asia/Kolkata",
         }
 
-    monkeypatch.setattr(openaq, "fetch_readings", fake_aq)
+    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq)
     monkeypatch.setattr(weather, "fetch_weather", fake_wx)
 
     r1 = client.get("/zone-status")
@@ -67,6 +75,10 @@ def test_zone_status_default_ahmedabad_and_cache(monkeypatch):
     body = r1.json()
     assert body["city"] == "ahmedabad"
     assert body["aqi_scale"] == "cpcb"
+    assert body["aqi_label"] == "indicative"
+    assert body["pollutants_used"] == ["pm25"]
+    assert body["dominant_pollutant"] == "pm25"
+    assert body["exceeds_scale"] is False
     assert body["air"]["stations_used"] == 3
     assert body["status"]["heat_alert_level"] == "yellow"
     assert body["cache"] == {"air": False, "weather": False}
@@ -82,7 +94,7 @@ def test_custom_coords_not_mislabeled_and_all_station_failure_not_cached(monkeyp
     _clear_caches()
     calls = {"aq": 0}
 
-    async def fake_aq_fail(lat, lon, radius_m=25000, max_stations=10):
+    async def fake_aq_fail(lat, lon, radius_m=25000, max_stations=10, now=None):
         calls["aq"] += 1
         return [], {"stations_found": 4, "stations_failed": 4, "radius_m": radius_m}
 
@@ -95,7 +107,7 @@ def test_custom_coords_not_mislabeled_and_all_station_failure_not_cached(monkeyp
             "today_max_c": 28.0,
         }
 
-    monkeypatch.setattr(openaq, "fetch_readings", fake_aq_fail)
+    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq_fail)
     monkeypatch.setattr(weather, "fetch_weather", fake_wx)
 
     r1 = client.get("/zone-status?lat=23.02&lon=72.57")
@@ -103,6 +115,10 @@ def test_custom_coords_not_mislabeled_and_all_station_failure_not_cached(monkeyp
     body = r1.json()
     assert body["city"] == "custom"
     assert body["air"] is None
+    assert body["aqi_label"] == "indicative"
+    assert body["pollutants_used"] == []
+    assert body["dominant_pollutant"] is None
+    assert body["exceeds_scale"] is False
     assert len(body["errors"]) == 1
 
     # Should retry OpenAQ because total failure was not cached
@@ -113,29 +129,37 @@ def test_custom_coords_not_mislabeled_and_all_station_failure_not_cached(monkeyp
 def test_both_sources_failing_returns_503(monkeypatch):
     _clear_caches()
 
-    async def fake_aq_err(lat, lon, radius_m=25000, max_stations=10):
+    async def fake_aq_err(lat, lon, radius_m=25000, max_stations=10, now=None):
         raise RuntimeError("OPENAQ_API_KEY is not set")
 
     async def fake_wx_err(lat, lon):
         import httpx
         raise httpx.ConnectError("offline")
 
-    monkeypatch.setattr(openaq, "fetch_readings", fake_aq_err)
+    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq_err)
     monkeypatch.setattr(weather, "fetch_weather", fake_wx_err)
 
     r = client.get("/zone-status")
     assert r.status_code == 503
 
 
-def test_stale_only_readings_report_reason_and_are_not_cached(monkeypatch):
+def test_invalid_hour_readings_report_reason_and_are_not_cached(monkeypatch):
     _clear_caches()
     calls = {"aq": 0}
     old_iso = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat()
 
-    async def fake_aq_stale(lat, lon, radius_m=25000, max_stations=10):
+    async def fake_aq_invalid(lat, lon, radius_m=25000, max_stations=10, now=None):
         calls["aq"] += 1
         return (
-            [{"station_id": 1, "station_name": "Ahm-1", "parameter": "pm25", "value": 55.0, "utc": old_iso}],
+            [{
+                "station_id": 1,
+                "station_name": "Ahm-1",
+                "parameter": "pm25",
+                "value": 55.0,
+                "valid_hours": 15,
+                "min_hours_required": 16,
+                "utc": old_iso,
+            }],
             {"stations_found": 5, "stations_failed": 0, "radius_m": radius_m},
         )
 
@@ -148,7 +172,7 @@ def test_stale_only_readings_report_reason_and_are_not_cached(monkeypatch):
             "today_max_c": 28.0,
         }
 
-    monkeypatch.setattr(openaq, "fetch_readings", fake_aq_stale)
+    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq_invalid)
     monkeypatch.setattr(weather, "fetch_weather", fake_wx)
 
     r1 = client.get("/zone-status?lat=23.0225&lon=72.5714")
@@ -156,9 +180,9 @@ def test_stale_only_readings_report_reason_and_are_not_cached(monkeypatch):
     body = r1.json()
     assert body["air"] is None
     assert len(body["errors"]) == 1
-    assert "older than 2 hours" in body["errors"][0]
+    assert "CPCB valid-hour requirements" in body["errors"][0]
 
-    # Must retry OpenAQ on next request because stale-only data was not cached
+    # Must retry OpenAQ on next request because invalid-hour data was not cached
     client.get("/zone-status?lat=23.0225&lon=72.5714")
     assert calls["aq"] == 2
 
@@ -181,7 +205,7 @@ def test_partial_station_failure_reported_and_cached(monkeypatch):
     _clear_caches()
     calls = {"aq": 0}
 
-    async def fake_aq_partial(lat, lon, radius_m=25000, max_stations=10):
+    async def fake_aq_partial(lat, lon, radius_m=25000, max_stations=10, now=None):
         calls["aq"] += 1
         return _fresh_readings(), {"stations_found": 5, "stations_failed": 2, "radius_m": radius_m}
 
@@ -194,7 +218,7 @@ def test_partial_station_failure_reported_and_cached(monkeypatch):
             "today_max_c": 28.0,
         }
 
-    monkeypatch.setattr(openaq, "fetch_readings", fake_aq_partial)
+    monkeypatch.setattr(openaq, "fetch_hourly_readings", fake_aq_partial)
     monkeypatch.setattr(weather, "fetch_weather", fake_wx)
 
     r1 = client.get("/zone-status?lat=23.0225&lon=72.5714")
