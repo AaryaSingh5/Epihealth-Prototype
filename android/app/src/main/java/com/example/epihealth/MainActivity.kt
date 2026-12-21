@@ -1,4 +1,4 @@
-﻿package com.example.epihealth
+package com.example.epihealth
 
 import android.Manifest
 import android.annotation.SuppressLint

@@ -30,11 +30,6 @@ Heat colours follow the Ahmedabad Heat Action Plan 2018 (AMC), section IV.A, "Co
 
 The prototype applies these to the Open-Meteo forecast daily maximum. The AMC uses the IMD forecast, which this prototype does not access. Values between printed ranges go to the higher colour. The IMD heat wave declaration is not implemented.
 
-## Advice
-Recommendations are fixed rules based on the live AQI category and heat level. They do not use individual factors such as age or health conditions.
-
-## Alerts
-No live AMC or IMD alert feed is integrated. The AMC AIR Plan (2017) issues alerts from forecast AQI. This prototype uses current AQI and issues no alerts.
 
 ## Limitations
 
@@ -225,6 +220,12 @@ Captured from `GET /zone-status?lat=23.0225&lon=72.5714` on `2026-12-20`:
 - AMC Air Information & Response Plan (May 2017)
 - AMC Heat Action Plan 2018 (Easy Read version)
 - NCDC Epi-Dis-PHERE, Vol. 01 Issue 02 (Aug 2026), p.130, context only
+
+## Advice
+Recommendations are fixed rules based on the live AQI category and heat level. They do not use individual factors such as age or health conditions.
+
+## Alerts
+No live AMC or IMD alert feed is integrated. The AMC AIR Plan (2017) issues alerts from forecast AQI. This prototype uses current AQI and issues no alerts.
 
 ## Licence and use
 This is a proof of concept, not medical advice and not an official alert. Do not use it to make health decisions.
