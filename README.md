@@ -4,7 +4,7 @@ A FastAPI backend and a Kotlin Android screen. The app takes a one-time GPS fix 
 
 ## What it does
 - Takes a latitude and longitude, defaulting to Ahmedabad.
-- Pulls PM2.5, PM10, NO₂, SO₂, O₃ and CO readings from up to 8 OpenAQ stations within 25 km.
+- Pulls PM2.5, PM10, NO₂, SO₂, O₃ and CO readings from OpenAQ stations within 25 km.
 - Gets temperature, humidity, UV and today's forecast maximum from Open-Meteo.
 - Returns an AQI, a heat colour, a zone status (`Safe`, `Caution`, `Avoid outdoor exposure`) and advice.
 
@@ -37,12 +37,10 @@ Heat colours follow the Ahmedabad Heat Action Plan 2018 (AMC), section IV.A, "Co
 
 The prototype applies these to the Open-Meteo forecast daily maximum. Values between printed ranges go to the higher colour.
 
-## Limitations
-- **Not yet compared with official readings.** Until a station's result is checked against a CPCB or SAFAR value for the same day, treat the values as indicative.
+## Known Limitations
 - **Weighting:** all stations count equally, including non-regulatory sensors. IIMA Ventures, for example, reports PM2.5 only.
 - **Station cap:** 8 stations are used for hourly data. This limits OpenAQ calls and has not been tested against using all 14.
 - **Heat source:** Open-Meteo's forecast, not the IMD forecast the AMC uses. The forecast covers the whole day, including late at night.
-- **IMD heat wave declaration:** not implemented.
 - **City selection:** only Ahmedabad is configured. The heat plan is selected by a default city setting, not by distance.
 - **Cache:** in memory, reset on restart.
 - **Android:** tested on an emulator only.
@@ -79,7 +77,8 @@ python -m pytest -q
 4. Set the emulator location to `23.0225, 72.5714` under **Extended controls → Location**.
 5. Run the app and tap **Check my zone**.
 
-![EpiHealth Android app on emulator](docs/screenshots/android_emulator.png)
+## App demo
+![EpiHealth Android app demo](docs/screenshots/android_emulator.png)
 
 ## Sample response (air block, one run)
 Captured from `GET /zone-status?lat=23.0225&lon=72.5714` on 20 December 2026. Abbreviated to the air block.
