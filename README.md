@@ -91,34 +91,295 @@ python -m pytest -q
 ## App demo
 ![EpiHealth Android app demo](docs/screenshots/android_emulator.png)
 
+## Stations
+The response reports three station counts. They are different steps in the same process:
+- Freshness. A station is used only if it has enough valid hours in the window: 16 of the last 24 hours for the 24-hour pollutants, and 6 of the last 8 hours for O₃ and CO. There is no separate time cutoff, so a station that has stopped reporting drops out once its valid hours run out. The response shows the newest and oldest valid reading times for transparency.
+- 14 locations checked (total_locations_checked). OpenAQ returned 14 locations with PM data within 25 km of the requested point.
+- 8 stations fetched (stations_found). The backend requested hourly data for up to 8 of those 14 locations. The cap limits the number of OpenAQ calls (44 in the sample run) and is a design choice, not a CPCB requirement.
+- (In Demo) 7 stations used (stations_used in the air block). Of the 8, one station (IIMA Ventures) reports PM2.5 only. It fails the CPCB gate on its own, so it is listed with its sub-index but excluded from the city value. The other 7 pass the gate and form the median.
+
+So the city AQI is the median of 7 station values, and the Android screen shows that number.
+
 ## Sample response (air block, one run)
 Captured from `GET /zone-status?lat=23.0225&lon=72.5714` on 20 December 2026. Abbreviated to the air block.
 
 ```json
 {
-  "aqi": 102,
-  "category": "Moderate",
-  "dominant_pollutant": "pm10",
+  "city": "custom",
+  "lat": 23.0225,
+  "lon": 72.5714,
+  "aqi_scale": "cpcb",
   "aqi_label": "cpcb_method",
-  "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
-  "exceeds_scale": false,
-  "stations_used": 6,
-  "station_aqi_range": [69, 159],
-  "data_timestamp": "2026-12-20T08:30:00+00:00",
-  "newest_valid_reading_utc": "2026-12-20T08:30:00+00:00",
-  "oldest_valid_reading_utc": "2026-12-20T07:30:00+00:00",
-  "low_confidence": false,
-  "stations": [
-    {"station_name": "IIMA Ventures", "aqi": 69, "dominant": "pm25", "aqi_label": "indicative", "pollutants_used": ["pm25"]},
-    {"station_name": "Maninagar, Ahmedabad - GPCB", "aqi": 99, "dominant": "pm10", "aqi_label": "cpcb_method"},
-    {"station_name": "Phase-4 GIDC, Vatva - GPCB", "aqi": 100, "dominant": "pm10", "aqi_label": "cpcb_method"},
-    {"station_name": "Sector-10, Gandhinagar - GPCB", "aqi": 104, "dominant": "pm10", "aqi_label": "cpcb_method"},
-    {"station_name": "Raikhad, Ahmedabad - IITM", "aqi": 105, "dominant": "pm10", "aqi_label": "cpcb_method"},
-    {"station_name": "Gyaspur, Ahmedabad - IITM", "aqi": 159, "dominant": "pm10", "aqi_label": "cpcb_method"}
+  "pollutants_used": [
+    "co",
+    "no2",
+    "o3",
+    "pm10",
+    "pm25",
+    "so2"
   ],
-  "stations_found": 8,
-  "total_locations_checked": 14,
-  "pm_stations_available": 14
+  "dominant_pollutant": "pm10",
+  "exceeds_scale": false,
+  "air": {
+    "pollutants_used": [
+      "co",
+      "no2",
+      "o3",
+      "pm10",
+      "pm25",
+      "so2"
+    ],
+    "exceeds_scale": false,
+    "sub_indices": {
+      "co": 38,
+      "no2": 47,
+      "o3": 10,
+      "pm10": 128,
+      "pm25": 124,
+      "so2": 19
+    },
+    "stations_total": 8,
+    "stations_gated": 7,
+    "data_timestamp": "2026-12-21T06:30:00+00:00",
+    "newest_valid_reading_utc": "2026-12-21T06:30:00+00:00",
+    "oldest_valid_reading_utc": "2026-12-21T05:30:00+00:00",
+    "stations": [
+      {
+        "station_id": 5057509,
+        "station_name": "IIMA Ventures",
+        "aqi": null,
+        "dominant": "pm25",
+        "aqi_label": "overall_not_calculable",
+        "pollutants_used": [
+          "pm25"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "pm25": 131
+        },
+        "timestamp": "2026-12-21T06:30:00+00:00"
+      },
+      {
+        "station_id": 6937,
+        "station_name": "Sector-10, Gandhinagar - GPCB",
+        "aqi": 152,
+        "dominant": "pm25",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "no2",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "no2": 12,
+          "pm10": 138,
+          "pm25": 152,
+          "so2": 9
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      },
+      {
+        "station_id": 6942,
+        "station_name": "Phase-4 GIDC, Vatva - GPCB",
+        "aqi": 114,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "co",
+          "no2",
+          "o3",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "co": 30,
+          "no2": 26,
+          "o3": 14,
+          "pm10": 114,
+          "pm25": 93,
+          "so2": 35
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      },
+      {
+        "station_id": 228300,
+        "station_name": "SAC ISRO Satellite, Ahmedabad - IITM",
+        "aqi": 123,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "co",
+          "no2",
+          "o3",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "co": 40,
+          "no2": 58,
+          "o3": 11,
+          "pm10": 123,
+          "pm25": 86,
+          "so2": 12
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      },
+      {
+        "station_id": 228303,
+        "station_name": "SAC ISRO Bopal, Ahmedabad - IITM",
+        "aqi": 127,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "co",
+          "no2",
+          "o3",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "co": 50,
+          "no2": 36,
+          "o3": 7,
+          "pm10": 127,
+          "pm25": 117,
+          "so2": 25
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      },
+      {
+        "station_id": 301387,
+        "station_name": "Raikhad, Ahmedabad - IITM",
+        "aqi": 137,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "co",
+          "no2",
+          "o3",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "co": 61,
+          "no2": 87,
+          "o3": 4,
+          "pm10": 137,
+          "pm25": 134,
+          "so2": 19
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      },
+      {
+        "station_id": 5631,
+        "station_name": "Maninagar, Ahmedabad - GPCB",
+        "aqi": 138,
+        "dominant": "pm25",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "co",
+          "o3",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "co": 20,
+          "o3": 13,
+          "pm10": 128,
+          "pm25": 138,
+          "so2": 38
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      },
+      {
+        "station_id": 3409336,
+        "station_name": "GIFT City, Gandhinagar - IITM",
+        "aqi": 130,
+        "dominant": "pm10",
+        "aqi_label": "cpcb_method",
+        "pollutants_used": [
+          "co",
+          "no2",
+          "o3",
+          "pm10",
+          "pm25",
+          "so2"
+        ],
+        "exceeds_scale": false,
+        "sub_indices": {
+          "co": 35,
+          "no2": 68,
+          "o3": 9,
+          "pm10": 130,
+          "pm25": 110,
+          "so2": 14
+        },
+        "timestamp": "2026-12-21T05:30:00+00:00"
+      }
+    ],
+    "aqi": 130,
+    "category": "Moderate",
+    "dominant_pollutant": "pm10",
+    "aqi_label": "cpcb_method",
+    "stations_used": 7,
+    "station_aqi_range": [114, 152],
+    "low_confidence": false,
+    "stations_found": 8,
+    "stations_failed": 0,
+    "sensors_queried": 43,
+    "sensors_failed": 0,
+    "sensors_cached": 0,
+    "http_calls": 44,
+    "rate_limited_429": 0,
+    "skipped_units": [],
+    "radius_m": 25000,
+    "total_locations_checked": 14,
+    "pm_stations_available": 14
+  },
+  "weather": {
+    "time": "2026-12-21T13:00",
+    "temp_c": 27.6,
+    "apparent_temp_c": 27,
+    "humidity_pct": 27,
+    "uv_index": 5.05,
+    "today_max_c": 29,
+    "today_uv_max": 5,
+    "timezone": "Asia/Kolkata"
+  },
+  "status": {
+    "level": 1,
+    "label": "Caution",
+    "heat_alert": false,
+    "heat_alert_level": "white",
+    "heat_alert_source": "Ahmedabad Heat Action Plan 2018, AMC, section IV.A, printed p.2",
+    "recommendations": [
+      "Sensitive groups (children, older adults, asthma) should limit prolonged outdoor exertion.",
+      "Stay well hydrated and include vitamin C-rich fruits (amla, orange, guava) if sensitive to smog."
+    ],
+    "notes": []
+  },
+  "cache": {
+    "air": true,
+    "weather": true
+  },
+  "errors": [],
+  "generated_at": "2026-12-21T07:39:34.033345+00:00",
+  "data_sources": [
+    "OpenAQ v3",
+    "Open-Meteo"
+  ]
 }
 ```
 
