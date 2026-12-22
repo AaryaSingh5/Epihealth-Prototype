@@ -4,26 +4,56 @@ A FastAPI backend and a Kotlin Android screen. The app takes a one-time GPS fix 
 
 ## What it does
 - Takes a latitude and longitude, defaulting to Ahmedabad.
-- Pulls PM2.5, PM10, NO₂, SO₂, O₃ and CO readings from OpenAQ stations within 25 km.
+- Pulls PM2.5, PM10, NO₂, SO₂, O₃ and CO readings from OpenAQ monitoring stations within 25 km.
 - Gets temperature, humidity, UV and today's forecast maximum from Open-Meteo.
-- Returns an AQI, a heat colour, a zone status (`Safe`, `Caution`, `Avoid outdoor exposure`) and advice.
+- Returns an air-quality result, a heat colour, a zone status (Safe, Caution, Avoid outdoor exposure) and advice.
 
 ## AQI method
 - **Data:** hourly values from OpenAQ v3 (`/v3/sensors/{id}/hours`), cached per sensor for 15 minutes.
 - **Averaging:** 24-hour mean for PM2.5, PM10, NO₂, SO₂, NH₃ and Pb. 8-hour mean for O₃ and CO.
-- **Validity:** 16 valid hours in 24 for the 24-hour pollutants (CPCB report, PDF p.46). For O₃ and CO, 6 valid hours in 8 is our assumption, since the report gives no minimum for 8-hour means.
+- **Validity and freshness:** a station's pollutant is used only if it has enough valid hours in the window: 16 of the last 24 for the 24-hour pollutants (CPCB report, PDF p.46), and 6 of the last 8 for O₃ and CO (our assumption, since the report gives no minimum for 8-hour means). There is no separate time cutoff. A station that stops reporting drops out once its valid hours run out.
 - **O₃ above 208 µg/m³:** if the 8-hour mean is above 208, the latest 1-hour value is used (Table 3.11 footnote).
-- **Sub-index:** CPCB linear formula (report Section 3.5). The lower bound is reduced by 1 when it is above 50. The CPCB About sheet example omits this step and differs by one point: PM2.5 at 31, 45 and 60 gives 50, 74 and 100 here, against 51, 75 and 100 on the sheet.
-- **Rounding:** concentrations are rounded to table precision before lookup (whole numbers, or one decimal for CO and Pb). This is our assumption.
-- **Station value:** per-pollutant sub-indices for each valid pollutant at that station (`aqi` is `null` per station, `aqi_label: "sub_indices_only"`).
-- **City value:** per-pollutant median of station sub-indices across reporting stations; overall AQI is the maximum city sub-index when the city-level gate passes.
-- **Dominant pollutant:** at each station, the pollutant with the highest sub-index; at the city level, the pollutant with the highest city sub-index.
-- **Label:** `cpcb_method` when at least three pollutants are valid across the city, at least one is PM2.5 or PM10, and each meets its validity rule. Otherwise `overall_not_calculable` (`aqi` is `null`, and `sub_indices` lists only the present valid pollutants).
-- **Pb:** CPCB treats it as manual-only, so it is not used in real-time results. No Pb stations were reported for Ahmedabad.
+- **Sub-index:** CPCB linear formula (report Section 3.5), with the lower bound reduced by 1 when it is above 50. The CPCB About sheet omits this step and differs by one point: PM2.5 at 31, 45 and 60 gives 50, 74 and 100 here, against 51, 75 and 100 on the sheet.
+- **Rounding:** concentrations are rounded half-up to table precision before lookup (whole numbers, or one decimal for CO and Pb). This is our assumption.
+- **Station level:** each station gets a sub-index for each valid pollutant. Station entries carry `aqi: null` and `aqi_label: sub_indices_only`, because the overall value is calculated at city level only.
+- **City level:**
+  1. The city sub-index for each pollutant is the median of the station sub-indices that report it.
+  2. The overall AQI is the maximum city sub-index, but only if the combined pollutant set passes the gate.
+- **Gate:** the overall AQI is calculated only with at least three pollutants, one of them PM2.5 or PM10 (CPCB report, foreword and Section 3.7).
+- **Dominant pollutant:** at each station, the pollutant with the highest sub-index; at city level, the pollutant with the highest city sub-index.
 - **CO units:** CO reported in µg/m³ is converted to mg/m³ by dividing by 1000. Sensors reporting ppb or ppm are skipped and logged, because the reference condition for that conversion is not confirmed.
+- **Pb:** CPCB treats it as manual-only, so it is not used in real-time results. No Pb stations were reported for Ahmedabad.
 
-## Stations
-All PM stations in range (within 25 km, up to `DEFAULT_HOURLY_MAX_STATIONS = 14`) are used, subject to the valid-hour rules. Nearby stations such as Sector-10, Gandhinagar, can contribute.
+## Results and what the app shows
+
+| Case | `aqi_label` | API `aqi` | App headline | App body |
+|---|---|---|---|---|
+| Gate passed (three or more pollutants, one of them PM2.5 or PM10) | `cpcb_method` | Number, with `category` | Zone status (Safe, Caution or Avoid outdoor exposure) | "AQI (CPCB method): category (value)", "24-hour averages", station count |
+| Gate failed (fewer than three pollutants, or no PM) | `overall_not_calculable` | `null` | Zone status (Safe, Caution or Avoid outdoor exposure) | "Overall AQI: not calculable", then the sub-index for each pollutant |
+
+In both cases the `sub_indices` field lists the city sub-index for each pollutant with valid data. The heat colour, temperature, data time and advice are shown in both cases.
+
+## Station coverage
+- All PM stations in range within 25 km are queried, up to the fetch limit set in code (`DEFAULT_HOURLY_MAX_STATIONS`). The current limit covers every PM station in range for this point.
+- `stations_found` counts the stations fetched.
+- `stations_used` counts the stations that contributed at least one pollutant meeting its valid-hour rule. A station counts if at least one of its pollutants has enough valid hours. The three-pollutant gate applies to the city as a whole, not to each station.
+- A station with a single pollutant, such as IIMA Ventures, contributes to that pollutant's median only.
+- The response reports the newest and oldest valid reading times across the stations used, so the spread is visible.
+
+## Rate limits and batching
+- Requests go through a budget of 40 per minute, below the free-tier limit, with a minimum gap between calls.
+- Sensor calls run in batches of 6, with a 1-second pause between batches.
+- A 429 response is retried up to 3 times, waiting for the `Retry-After` value if one is given, otherwise backing off exponentially, capped at 60 seconds.
+
+## Live check
+Captured from `GET /zone-status?lat=23.0225&lon=72.5714`. Timestamps and full output are in `docs/verification/rate_check.md`.
+
+| Run | Wall-clock time | New OpenAQ calls | `rate_limited_429` | Served from |
+|---|---|---|---|---|
+| Cold | 122.1 s | 80 (one `/locations` plus 79 `/sensors/{id}/hours`) | 0 | Live OpenAQ and Open-Meteo |
+| Warm | 0.006 s | 0 | 0 | Air and weather caches from the cold run |
+
+The cold-run time comes from the request budget, not from slow responses. The warm run made no new calls.
 
 ## Heat thresholds
 Heat colours follow the Ahmedabad Heat Action Plan 2018 (AMC), section IV.A, "Color Signals for Heat Alert" (printed p.2):
@@ -37,23 +67,12 @@ Heat colours follow the Ahmedabad Heat Action Plan 2018 (AMC), section IV.A, "Co
 
 The prototype applies these to the Open-Meteo forecast daily maximum. Values between printed ranges go to the higher colour.
 
-## Implementation
-
-- CPCB method across eight pollutants. Sub-indices for PM2.5, PM10, NO₂, SO₂, O₃, CO, NH₃ and Pb, using CPCB breakpoints from Table 3.11 and the Section 3.5 formula, with the −1 adjustment.
-- Validity rules from the CPCB report. 16 valid hours in 24 for the 24-hour pollutants (PDF p.46). For O₃ and CO, 6 valid hours in 8 is our assumption, labelled as such. O₃ switches to its 1-hour value above 208 µg/m³.
-- Labels. Results show `cpcb_method` only when at least three pollutants are valid and one is PM2.5 or PM10. Otherwise, with fewer than three, the app shows `overall_not_calculable` with the individual sub-indices, without an overall AQI number.
-- Per-station detail. Each station's name, per-pollutant sub-indices, dominant pollutant, and time of its newest valid reading, with the newest and oldest times for the whole city.
-- Controlled data fetching. Hourly data is fetched for up to 14 PM stations in batches of 6 (`1.0 s` pause) under a `40 req/min` request budget, with 15-minute per-sensor caching. The live check in `docs/verification/rate_check.md` made 80 OpenAQ calls and 0 rate-limited `429` responses.
-- AMC heat colours. White, yellow, orange and red from the Ahmedabad Heat Action Plan 2018, applied to the forecast daily maximum.
-- Configuration for each city. Stations, coordinates and heat plans sit in config/.
-- Android screen with a one-time GPS fix. Shows the zone status, a plain-language meaning, the air and heat details, and advice.
-
-## Known Limitations
-- **Weighting:** all stations count equally, including non-regulatory sensors. IIMA Ventures, for example, reports PM2.5 only.
-- **Cold-start latency:** pacing up to 14 stations (`79` sensors) at `40 req/min` took `122.055 s` on a cold request (`0.006 s` warm from cache).
+## Known limitations
+- **Weighting:** every station counts equally for each pollutant, including non-regulatory sensors. IIMA Ventures, for example, reports PM2.5 only.
+- **Cold-start time:** a cold request takes about two minutes because of the request budget. The Android app waits up to 180 seconds for a reply.
 - **Heat source:** Open-Meteo's forecast, not the IMD forecast the AMC uses. The forecast covers the whole day, including late at night.
-- **City selection:** only Ahmedabad is configured. The heat plan is selected by a default city setting, not by distance.
-- **Cache:** in memory, reset on restart.
+- **Official comparison:** results have not yet been compared with official CPCB or SAFAR readings for the same station and day. Treat them as indicative.
+- **Cache:** in memory, reset on restart, and not shared across workers.
 - **Android:** tested on an emulator only.
 
 ## Scaling
@@ -61,6 +80,7 @@ Cities are added in `config/cities.yaml`, and heat plans in `config/thresholds.y
 
 ## Verification
 Breakpoints for all eight pollutants were checked against Table 3.11 of the CPCB National AQI report (2014), with PM2.5 and PM10 also checked against Tables 3.5 and 3.6. Where the CPCB About sheet differs, the report is used. The About sheet gives Pb Satisfactory as 0.5 to 1.0, while the report gives 0.6 to 1.0.
+
 
 ## Setup
 
@@ -86,57 +106,199 @@ python -m pytest -q
 2. Start the backend, then the emulator.
 3. Run `adb reverse tcp:8000 tcp:8000` in PowerShell. Repeat after each emulator restart.
 4. Set the emulator location to `23.0225, 72.5714` under **Extended controls → Location**.
-5. Run the app and tap **Check my zone**.
+5. Run the app and tap **Check my zone**. A cold check takes about two minutes.
 
 ## App demo
 ![EpiHealth Android app demo](docs/screenshots/android_emulator.png)
 
-## Stations
-The response reports three station counts. They are different steps in the same process:
-- **Freshness.** A station's pollutant is used only if it has enough valid hours in the window: 16 of the last 24 hours for the 24-hour pollutants, and 6 of the last 8 hours for O₃ and CO. There is no separate time cutoff, so a station that has stopped reporting drops out once its valid hours run out. The response shows the newest and oldest valid reading times for transparency.
-- **14 PM stations in range (`total_locations_checked` / `pm_stations_available`).** OpenAQ returned 14 locations with PM data within 25 km of the requested point.
-- **14 stations fetched (`stations_found`).** All 14 PM stations in range were queried (`DEFAULT_HOURLY_MAX_STATIONS = 14`), making 80 OpenAQ calls (`0` `429`s) under the `40 req/min` request budget.
-- **10 stations used (`stations_used`).** Stations that contributed at least one pollutant meeting its valid-hour rule (including single-pollutant stations like IIMA Ventures).
-
-## Sample live check (`docs/verification/rate_check.md`)
-Verified against `GET /zone-status?lat=23.0225&lon=72.5714` at `2026-12-22T06:13:33.067527+00:00` (cold) and `2026-12-22T06:15:35.099637+00:00` (warm):
+## Sample response (Ahmedabad)
+Captured from `GET /zone-status?lat=23.0225&lon=72.5714` on `2026-12-22T06:41:24.833808+00:00`:
 
 ```json
 {
-  "cold": {
-    "status_code": 200,
-    "wall_clock_s": 122.055,
-    "cache": { "air": false, "weather": false },
+  "city": "ahmedabad",
+  "lat": 23.0225,
+  "lon": 72.5714,
+  "aqi_scale": "cpcb",
+  "aqi_label": "cpcb_method",
+  "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+  "dominant_pollutant": "pm10",
+  "exceeds_scale": false,
+  "air": {
+    "sub_indices": {
+      "co": 40,
+      "no2": 59,
+      "o3": 12,
+      "pm10": 121,
+      "pm25": 98,
+      "so2": 41
+    },
+    "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+    "exceeds_scale": false,
+    "stations_used": 10,
+    "stations_total": 10,
+    "station_aqi_range": null,
+    "data_timestamp": "2026-12-22T05:30:00+00:00",
+    "newest_valid_reading_utc": "2026-12-22T05:30:00+00:00",
+    "oldest_valid_reading_utc": "2026-12-22T04:30:00+00:00",
+    "low_confidence": false,
+    "stations": [
+      {
+        "station_id": 5057509,
+        "station_name": "IIMA Ventures",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "pm25": 103 },
+        "pollutants_used": ["pm25"],
+        "dominant": "pm25",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T05:30:00+00:00"
+      },
+      {
+        "station_id": 5631,
+        "station_name": "Maninagar, Ahmedabad - GPCB",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 40, "o3": 18, "pm10": 116, "pm25": 114, "so2": 41 },
+        "pollutants_used": ["co", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 6942,
+        "station_name": "Phase-4 GIDC, Vatva - GPCB",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 30, "no2": 26, "o3": 13, "pm10": 120, "pm25": 107, "so2": 56 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 227533,
+        "station_name": "Rakhial, Ahmedabad - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 30, "no2": 109, "o3": 12, "pm10": 154, "pm25": 98, "so2": 50 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 227534,
+        "station_name": "Gyaspur, Ahmedabad - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 94, "no2": 76, "o3": 8, "pm10": 141, "pm25": 88, "so2": 101 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 228300,
+        "station_name": "SAC ISRO Satellite, Ahmedabad - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 20, "o3": 15, "pm10": 131, "pm25": 93, "so2": 11 },
+        "pollutants_used": ["co", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 228303,
+        "station_name": "SAC ISRO Bopal, Ahmedabad - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 45, "no2": 26, "o3": 8, "pm10": 114, "pm25": 93, "so2": 24 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 301387,
+        "station_name": "Raikhad, Ahmedabad - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 72, "no2": 85, "o3": 8, "pm10": 121, "pm25": 97, "so2": 22 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 3409336,
+        "station_name": "GIFT City, Gandhinagar - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 40, "no2": 50, "o3": 8, "pm10": 140, "pm25": 107, "so2": 8 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      },
+      {
+        "station_id": 227536,
+        "station_name": "Chandkheda, Ahmedabad - IITM",
+        "aqi": null,
+        "aqi_label": "sub_indices_only",
+        "sub_indices": { "co": 50, "no2": 59, "o3": 13, "pm10": 121, "pm25": 91, "so2": 46 },
+        "pollutants_used": ["co", "no2", "o3", "pm10", "pm25", "so2"],
+        "dominant": "pm10",
+        "exceeds_scale": false,
+        "timestamp": "2026-12-22T04:30:00+00:00"
+      }
+    ],
     "aqi": 121,
+    "category": "Moderate",
+    "dominant_pollutant": "pm10",
     "aqi_label": "cpcb_method",
     "stations_found": 14,
-    "stations_used": 10,
+    "stations_failed": 0,
     "sensors_queried": 79,
-    "sensors_cached": 0,
     "sensors_failed": 0,
-    "http_calls": 80,
-    "rate_limited_429": 0,
+    "sensors_cached": 42,
+    "http_calls": 46,
+    "rate_limited_429": 8,
     "budget_per_minute": 40,
-    "errors": [],
-    "generated_at": "2026-12-22T06:13:33.067527+00:00"
+    "skipped_units": [],
+    "radius_m": 25000,
+    "total_locations_checked": 14,
+    "pm_stations_available": 14
   },
-  "warm": {
-    "status_code": 200,
-    "wall_clock_s": 0.006,
-    "cache": { "air": true, "weather": true },
-    "aqi": 121,
-    "aqi_label": "cpcb_method",
-    "http_calls": 80,
-    "rate_limited_429": 0,
-    "errors": [],
-    "generated_at": "2026-12-22T06:15:35.099637+00:00"
-  }
+  "weather": {
+    "time": "2026-12-22T12:00",
+    "temp_c": 24.6,
+    "apparent_temp_c": 24.5,
+    "humidity_pct": 43,
+    "uv_index": 3.9,
+    "today_max_c": 27.5,
+    "today_uv_max": 3.9,
+    "timezone": "Asia/Kolkata"
+  },
+  "status": {
+    "level": 1,
+    "label": "Caution",
+    "heat_alert": false,
+    "heat_alert_level": "white",
+    "heat_alert_source": "Ahmedabad Heat Action Plan 2018, AMC, section IV.A, printed p.2",
+    "recommendations": [
+      "Sensitive groups (children, older adults, asthma) should limit prolonged outdoor exertion.",
+      "Stay well hydrated and include vitamin C-rich fruits (amla, orange, guava) if sensitive to smog."
+    ],
+    "notes": []
+  },
+  "cache": { "air": false, "weather": false },
+  "errors": [],
+  "generated_at": "2026-12-22T06:41:24.833808+00:00",
+  "data_sources": ["OpenAQ v3", "Open-Meteo"]
 }
 ```
-
-## Data sources
-- OpenAQ v3: PM2.5, PM10, NO₂, SO₂, O₃ and CO station readings
-- Open-Meteo: temperature, humidity, UV, forecast daily maximum
 
 ## Sources
 - CPCB National AQI report (2014): Tables 3.1, 3.2, 3.5, 3.6, 3.10, 3.11; Section 3.5; PDF p.46
@@ -145,8 +307,12 @@ Verified against `GET /zone-status?lat=23.0225&lon=72.5714` at `2026-12-22T06:13
 - AMC Heat Action Plan 2018 (Easy Read version)
 - NCDC Epi-Dis-PHERE, Vol. 01 Issue 02 (Aug 2026), p.130, context only
 
+## Data sources
+- OpenAQ v3: PM2.5, PM10, NO₂, SO₂, O₃ and CO station readings
+- Open-Meteo: temperature, humidity, UV, forecast daily maximum
+
 ## Advice
-Recommendations are fixed rules based on the live AQI category and heat level. They do not use individual factors such as age or health conditions.
+Recommendations are fixed rules based on the live air category and heat level. They do not use individual factors such as age or health conditions.
 
 ## Alerts
 No live AMC or IMD alert feed is integrated. The AMC AIR Plan (2017) issues alerts from forecast AQI. This prototype uses current AQI and issues no alerts.

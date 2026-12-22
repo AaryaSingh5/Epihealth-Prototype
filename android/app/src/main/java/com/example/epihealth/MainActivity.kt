@@ -1,4 +1,4 @@
-﻿package com.example.epihealth
+package com.example.epihealth
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -198,7 +198,7 @@ class MainActivity : AppCompatActivity() {
                 val conn = URL("$backendUrl/zone-status?lat=$lat&lon=$lon")
                     .openConnection() as HttpURLConnection
                 conn.connectTimeout = 15_000
-                conn.readTimeout = 60_000
+                conn.readTimeout = 180_000
                 val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
 
                 val status = json.getJSONObject("status")
@@ -213,12 +213,12 @@ class MainActivity : AppCompatActivity() {
                 // Overall AQI is shown only when the backend returns one (three or more pollutants).
                 val hasOverall = air != null && !air.isNull("aqi")
 
-                val headlineText = if (hasOverall) label else "Indicative PM-based assessment"
-                val headlineColor = if (hasOverall) zoneColor else colorMuted
+                val headlineText = label
+                val headlineColor = zoneColor
                 val meaningText = if (hasOverall)
                     meaningFor(label)
                 else
-                    "Overall AQI is not calculated because fewer than three pollutants are available. Sub-indices are shown below."
+                    "${meaningFor(label)}\nOverall AQI is not calculated because fewer than three pollutants (with PM2.5 or PM10) are available."
 
                 val istZone = ZoneId.of("Asia/Kolkata")
                 val istFormatter = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH)
@@ -238,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                         appendLine("24-hour averages")
                         appendLine("${air.getInt("stations_used")} stations")
                     } else {
-                        appendLine("Indicative PM-based assessment")
+                        appendLine("Overall AQI: not calculable")
                         air.optJSONObject("sub_indices")?.let { subs ->
                             appendLine("Sub-indices:")
                             subs.keys().asSequence().toList().sorted().forEach { k ->
