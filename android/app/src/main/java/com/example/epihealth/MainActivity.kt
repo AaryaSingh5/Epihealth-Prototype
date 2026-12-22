@@ -210,14 +210,15 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val air = json.optJSONObject("air")
-                val overallMissing = air != null && air.isNull("aqi")
+                // Overall AQI is shown only when the backend returns one (three or more pollutants).
+                val hasOverall = air != null && !air.isNull("aqi")
 
-                val headlineText = if (overallMissing) "Partial air data" else label
-                val headlineColor = if (overallMissing) colorMuted else zoneColor
-                val meaningText = if (overallMissing)
-                    "Overall AQI needs at least three pollutants. Individual values are shown below."
-                else
+                val headlineText = if (hasOverall) label else "Indicative PM-based assessment"
+                val headlineColor = if (hasOverall) zoneColor else colorMuted
+                val meaningText = if (hasOverall)
                     meaningFor(label)
+                else
+                    "Overall AQI is not calculated because fewer than three pollutants are available. Sub-indices are shown below."
 
                 val istZone = ZoneId.of("Asia/Kolkata")
                 val istFormatter = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH)
@@ -229,27 +230,22 @@ class MainActivity : AppCompatActivity() {
                         rawUtc
                     }
 
-                val labelText = when (air?.optString("aqi_label")) {
-                    "cpcb_method" -> "CPCB method, not an official reading"
-                    "indicative" -> "indicative, fewer than 3 pollutants"
-                    else -> "label unknown"
-                }
-
                 val details = buildString {
                     if (air == null) {
                         appendLine("Air: unavailable")
-                    } else if (overallMissing) {
-                        appendLine("Overall AQI cannot be calculated: fewer than three pollutants available.")
-                        air.optJSONObject("sub_indices")?.let { subs ->
-                            appendLine("Individual pollutant values:")
-                            subs.keys().forEach { k ->
-                                appendLine("${k.uppercase()} sub-index: ${subs.getInt(k)}")
-                            }
-                        }
+                    } else if (hasOverall) {
+                        appendLine("AQI (CPCB method): ${air.getString("category")} (${air.getInt("aqi")})")
+                        appendLine("24-hour averages")
                         appendLine("${air.getInt("stations_used")} stations")
                     } else {
-                        appendLine("Air: ${air.getString("category")} (AQI ${air.getInt("aqi")}), 24-hour average, $labelText")
-                        appendLine("${air.getInt("stations_used")} stations")
+                        appendLine("Indicative PM-based assessment")
+                        air.optJSONObject("sub_indices")?.let { subs ->
+                            appendLine("Sub-indices:")
+                            subs.keys().asSequence().toList().sorted().forEach { k ->
+                                appendLine("${pollutantName(k)} sub-index: ${subs.getInt(k)}")
+                            }
+                        }
+                        appendLine("${air.optInt("stations_used", 0)} stations")
                     }
 
                     if (air != null) {
@@ -310,6 +306,18 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+
+    private fun pollutantName(code: String): String = when (code) {
+        "pm25" -> "PM2.5"
+        "pm10" -> "PM10"
+        "no2" -> "NO₂"
+        "so2" -> "SO₂"
+        "o3" -> "O₃"
+        "co" -> "CO"
+        "nh3" -> "NH₃"
+        "pb" -> "Pb"
+        else -> code.uppercase()
+    }
 
     private fun meaningFor(label: String): String = when (label) {
         "Safe" -> "Normal outdoor activity is fine."
