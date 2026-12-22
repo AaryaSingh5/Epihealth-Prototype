@@ -1,9 +1,11 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from app import averaging, openaq
 from app.cache import TTLCache
+from app.ratelimit import RequestBudget
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -84,8 +86,6 @@ def test_ignores_old_negative_none_and_duplicate_hours():
 
 
 def test_sensor_hours_cache_15_min():
-    import asyncio
-
     class FakeResp:
         status_code = 200
 
@@ -104,10 +104,11 @@ def test_sensor_hours_cache_15_min():
             return FakeResp()
 
     cache = TTLCache(ttl_seconds=15 * 60)
+    budget = RequestBudget(per_minute=10_000)
     client = FakeClient()
 
-    r1, cached1 = asyncio.run(openaq._fetch_sensor_hours(client, 123, NOW, 24, cache))
-    r2, cached2 = asyncio.run(openaq._fetch_sensor_hours(client, 123, NOW, 24, cache))
+    r1, cached1 = asyncio.run(openaq._fetch_sensor_hours(client, budget, 123, NOW, 24, cache))
+    r2, cached2 = asyncio.run(openaq._fetch_sensor_hours(client, budget, 123, NOW, 24, cache))
     assert cached1 is False
     assert cached2 is True
     assert len(r1) == len(r2) == 16

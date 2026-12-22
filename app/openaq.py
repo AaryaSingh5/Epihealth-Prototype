@@ -1,13 +1,14 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
 from app import averaging
 from app.cache import TTLCache
 from app.config import load_thresholds
+from app.ratelimit import RequestBudget
 from app.units import UnsupportedUnitError, convert_to_cpcb_unit
 
 logger = logging.getLogger(__name__)
@@ -15,15 +16,17 @@ logger = logging.getLogger(__name__)
 BASE = "https://api.openaq.org/v3"
 PARAMS = {"pm25", "pm10"}
 ALL_PARAMS = {"pm10", "pm25", "no2", "o3", "co", "so2", "nh3", "pb"}
+UG_UNITS = {"µg/m³", "ug/m3", "µg/m3", "ug/m³"}
 
-# Per-sensor cache for /v3/sensors/{id}/hours (15-minute TTL)
+# Per-sensor cache for /v3/sensors/{id}/hours (15-minute TTL). Empty results are cached too.
 sensor_hours_cache = TTLCache(ttl_seconds=15 * 60)
 
-# Rate-limit guard for OpenAQ v3 (60 requests/min tier observed live during Step 5):
-# Cap hourly fetches to 8 stations x up to 6 realtime CPCB pollutants (PM2.5, PM10,
-# NO2, O3, CO, SO2; NH3/Pb skipped) => at most 48 sensor calls + 1 /locations = 49/min.
-DEFAULT_HOURLY_MAX_STATIONS = 8
-HOURLY_CONCURRENCY = 6
+# Station and request budget. These are our settings, not OpenAQ requirements.
+DEFAULT_HOURLY_MAX_STATIONS = 14
+DEFAULT_PER_MINUTE = 40      # target below OpenAQ's free-tier limit, leaving room for retries
+BATCH_SIZE = 6               # sensor calls per batch
+BATCH_PAUSE_S = 1.0          # pause between batches
+MAX_RETRIES_429 = 3          # retries after a 429, each with a wait
 
 
 def _param_name(sensor: dict) -> str:
@@ -52,13 +55,53 @@ def _location_last_ts(loc: dict) -> datetime:
         return datetime.min.replace(tzinfo=timezone.utc)
 
 
-async def _latest_for_location(client: httpx.AsyncClient, loc: dict) -> list[dict]:
+def _auth_headers() -> dict:
+    key = os.environ.get("OPENAQ_API_KEY")
+    if not key:
+        raise RuntimeError("OPENAQ_API_KEY is not set")
+    return {"X-API-Key": key}
+
+
+def _retry_wait(r: httpx.Response, attempt: int) -> float:
+    """Use Retry-After if OpenAQ sends it, otherwise back off exponentially. Capped at 60 s."""
+    raw = r.headers.get("retry-after", "")
+    try:
+        return min(float(raw), 60.0)
+    except ValueError:
+        return min(5.0 * (2 ** attempt), 60.0)
+
+
+async def get_with_budget(
+    client: httpx.AsyncClient,
+    budget: RequestBudget,
+    url: str,
+    params: dict | None = None,
+) -> httpx.Response:
+    """GET through the request budget. On 429, wait and retry; never retry immediately."""
+    for attempt in range(MAX_RETRIES_429 + 1):
+        await budget.wait_turn()
+        r = await client.get(url, params=params)
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r
+        budget.record_429()
+        logger.warning("OpenAQ 429 on %s (attempt %d)", url, attempt + 1)
+        if attempt == MAX_RETRIES_429:
+            r.raise_for_status()  # give up after the last retry; caller records the failure
+        await asyncio.sleep(_retry_wait(r, attempt))
+    raise RuntimeError("unreachable")
+
+
+async def _latest_for_location(
+    client: httpx.AsyncClient,
+    budget: RequestBudget,
+    loc: dict,
+) -> list[dict]:
     sensor_meta = {
         s["id"]: (_param_name(s), _sensor_units(s))
         for s in loc.get("sensors", [])
     }
-    r = await client.get(f"/locations/{loc['id']}/latest")
-    r.raise_for_status()
+    r = await get_with_budget(client, budget, f"/locations/{loc['id']}/latest")
 
     out = []
     for item in r.json().get("results", []):
@@ -68,8 +111,8 @@ async def _latest_for_location(client: httpx.AsyncClient, loc: dict) -> list[dic
         param, units = meta
         if param not in PARAMS or item.get("value") is None:
             continue
-        # OpenAQ reports PM2.5/PM10 in µg/m³; drop unexpected units instead of miscomputing AQI.
-        if units and units.lower() not in ("µg/m³", "ug/m3", "µg/m3", "ug/m³"):
+        # Drop unexpected units rather than computing a wrong AQI.
+        if units and units.lower() not in UG_UNITS:
             continue
         utc = (item.get("datetime") or {}).get("utc")
         if not utc:
@@ -85,31 +128,29 @@ async def _latest_for_location(client: httpx.AsyncClient, loc: dict) -> list[dic
     return out
 
 
-async def fetch_readings(lat: float, lon: float,
-                         radius_m: int = 25000, max_stations: int = 10) -> tuple[list[dict], dict]:
-    """Return (readings, meta) for PM2.5/PM10 from nearby OpenAQ v3 stations."""
-    key = os.environ.get("OPENAQ_API_KEY")
-    if not key:
-        raise RuntimeError("OPENAQ_API_KEY is not set")
+async def fetch_readings(
+    lat: float,
+    lon: float,
+    radius_m: int = 25000,
+    max_stations: int = 10,
+    budget: RequestBudget | None = None,
+) -> tuple[list[dict], dict]:
+    """Latest PM2.5/PM10 readings (fallback path). Returns (readings, meta)."""
+    budget = budget or RequestBudget(DEFAULT_PER_MINUTE)
 
-    async with httpx.AsyncClient(base_url=BASE, headers={"X-API-Key": key},
-                                 timeout=15) as client:
-        r = await client.get("/locations", params={
+    async with httpx.AsyncClient(base_url=BASE, headers=_auth_headers(), timeout=15) as client:
+        r = await get_with_budget(client, budget, "/locations", params={
             "coordinates": f"{lat},{lon}",
             "radius": radius_m,
             "limit": 100,
         })
-        r.raise_for_status()
         all_locations = r.json().get("results", [])
-        # Filter to PM2.5/PM10 stations and prioritize the most recently updated ones
-        # so inactive or non-PM stations do not crowd out live sensors.
         pm_locations = [loc for loc in all_locations if _location_has_pm(loc)]
         pm_locations.sort(key=_location_last_ts, reverse=True)
         locations = pm_locations[:max_stations]
 
-        # Query stations in parallel; one slow or failing station shouldn't block the rest.
         results = await asyncio.gather(
-            *(_latest_for_location(client, loc) for loc in locations),
+            *(_latest_for_location(client, budget, loc) for loc in locations),
             return_exceptions=True,
         )
 
@@ -127,49 +168,35 @@ async def fetch_readings(lat: float, lon: float,
         "radius_m": radius_m,
         "total_locations_checked": len(all_locations),
         "pm_stations_available": len(pm_locations),
+        "http_calls": budget.http_calls,
+        "rate_limited_429": budget.rate_limited_429,
     }
     return readings, meta
 
 
 async def _fetch_sensor_hours(
     client: httpx.AsyncClient,
+    budget: RequestBudget,
     sensor_id: int,
     now: datetime,
     window_hours: int,
     cache: TTLCache,
-    stats: dict | None = None,
-    semaphore: asyncio.Semaphore | None = None,
 ) -> tuple[list[dict], bool]:
-    """Fetch /v3/sensors/{id}/hours with per-sensor 15-minute caching and throttling."""
+    """Fetch /v3/sensors/{id}/hours. Cache hits make no HTTP call and use no budget."""
     cache_key = f"sensor:{sensor_id}"
     cached = cache.get(cache_key)
     if cached is not None:
         return cached, True
 
     dt_from = (now - timedelta(hours=window_hours + 1)).isoformat().replace("+00:00", "Z")
-    if semaphore is None:
-        if stats is not None:
-            stats["http_calls"] += 1
-        r = await client.get(
-            f"/sensors/{sensor_id}/hours",
-            params={"datetime_from": dt_from, "limit": 100},
-        )
-    else:
-        async with semaphore:
-            if stats is not None:
-                stats["http_calls"] += 1
-            r = await client.get(
-                f"/sensors/{sensor_id}/hours",
-                params={"datetime_from": dt_from, "limit": 100},
-            )
-    if r.status_code == 429:
-        if stats is not None:
-            stats["rate_limited_429"] += 1
-        logger.warning("OpenAQ 429 rate-limited on /sensors/%s/hours; skipping", sensor_id)
-    r.raise_for_status()
+    r = await get_with_budget(
+        client,
+        budget,
+        f"/sensors/{sensor_id}/hours",
+        params={"datetime_from": dt_from, "limit": 100},
+    )
     results = r.json().get("results", [])
-    # Cache both populated and empty 200 responses so quiet sensors do not burn retries.
-    cache.set(cache_key, results)
+    cache.set(cache_key, results)  # cache empty 200 responses too
     return results, False
 
 
@@ -180,78 +207,64 @@ async def fetch_hourly_readings(
     max_stations: int = DEFAULT_HOURLY_MAX_STATIONS,
     now: datetime | None = None,
     cache: TTLCache | None = None,
+    per_minute: int = DEFAULT_PER_MINUTE,
 ) -> tuple[list[dict], dict]:
-    """Fetch 24h/8h averaged readings for all supported CPCB-8 pollutants via /v3/sensors/{id}/hours."""
-    key = os.environ.get("OPENAQ_API_KEY")
-    if not key:
-        raise RuntimeError("OPENAQ_API_KEY is not set")
-
+    """24h/8h averaged readings for the CPCB pollutants, via /v3/sensors/{id}/hours."""
     now = now or datetime.now(timezone.utc)
     cache = cache or sensor_hours_cache
     thresholds = load_thresholds()
     cpcb_all = thresholds["cpcb_all"]
     rules_cfg = thresholds["cpcb_rules"]
-    stats = {"http_calls": 0, "rate_limited_429": 0}
 
-    async with httpx.AsyncClient(
-        base_url=BASE,
-        headers={"X-API-Key": key},
-        timeout=20,
-    ) as client:
-        stats["http_calls"] += 1
-        r = await client.get(
-            "/locations",
-            params={"coordinates": f"{lat},{lon}", "radius": radius_m, "limit": 100},
-        )
-        if r.status_code == 429:
-            stats["rate_limited_429"] += 1
-            logger.warning("OpenAQ 429 rate-limited on /locations")
-        r.raise_for_status()
+    budget = RequestBudget(per_minute)
+    sensor_specs: list[tuple] = []   # (loc, sensor, param, raw_unit, target_unit)
+    sensor_jobs: list[tuple] = []    # (sensor_id, window_hours)
+    skipped_units: list[str] = []
+
+    async with httpx.AsyncClient(base_url=BASE, headers=_auth_headers(), timeout=20) as client:
+        r = await get_with_budget(client, budget, "/locations", params={
+            "coordinates": f"{lat},{lon}",
+            "radius": radius_m,
+            "limit": 100,
+        })
         all_locations = r.json().get("results", [])
-
         pm_locations = [loc for loc in all_locations if _location_has_pm(loc)]
         pm_locations.sort(key=_location_last_ts, reverse=True)
         locations = pm_locations[:max_stations]
 
-        sensor_tasks = []
-        sensor_specs = []
-        skipped_units: list[str] = []
-
-        semaphore = asyncio.Semaphore(HOURLY_CONCURRENCY)
         for loc in locations:
             for sensor in loc.get("sensors", []):
                 param = _param_name(sensor)
                 if param not in ALL_PARAMS:
                     continue
-                # Skip pollutants marked non-realtime in config (e.g. Pb: manual monitoring only)
                 if not cpcb_all[param].get("realtime_available", True):
                     logger.info("Skipping %s sensor %s: realtime_available is false", param, sensor["id"])
                     continue
                 target_unit = cpcb_all[param]["unit"]
                 raw_unit = _sensor_units(sensor)
-                # Validate unit early so unsupported ppb/ppm sensors are skipped and logged.
                 try:
                     convert_to_cpcb_unit(0.0, raw_unit, target_unit, parameter=param)
                 except UnsupportedUnitError as exc:
                     skipped_units.append(f"{loc.get('name')} ({sensor['id']}): {exc}")
                     continue
-
                 window_hours = 24 if cpcb_all[param]["averaging_period"] == "24h" else 8
-                sensor_specs.append((loc, sensor, param, raw_unit, target_unit, window_hours))
-                sensor_tasks.append(
-                    _fetch_sensor_hours(
-                        client, sensor["id"], now, window_hours, cache,
-                        stats=stats, semaphore=semaphore,
-                    )
-                )
+                sensor_specs.append((loc, sensor, param, raw_unit, target_unit))
+                sensor_jobs.append((sensor["id"], window_hours))
 
-        results = await asyncio.gather(*sensor_tasks, return_exceptions=True)
+        # Batches of sensor calls with a pause between batches. The budget paces every call.
+        results: list = []
+        for i in range(0, len(sensor_jobs), BATCH_SIZE):
+            chunk = sensor_jobs[i:i + BATCH_SIZE]
+            results.extend(await asyncio.gather(
+                *(_fetch_sensor_hours(client, budget, sid, now, wh, cache) for sid, wh in chunk),
+                return_exceptions=True,
+            ))
+            if i + BATCH_SIZE < len(sensor_jobs):
+                await asyncio.sleep(BATCH_PAUSE_S)
 
     logger.info(
-        "OpenAQ fetch_hourly_readings complete: http_calls=%d, rate_limited_429=%d, sensors=%d",
-        stats["http_calls"],
-        stats["rate_limited_429"],
-        len(sensor_specs),
+        "OpenAQ hourly fetch: stations=%d sensors=%d http_calls=%d rate_limited_429=%d",
+        len(locations), len(sensor_specs), budget.http_calls, budget.rate_limited_429,
     )
 
     readings: list[dict] = []
@@ -261,7 +274,7 @@ async def fetch_hourly_readings(
     stations_failed_set: set[int] = set()
 
     for spec, res in zip(sensor_specs, results):
-        loc, sensor, param, raw_unit, target_unit, _ = spec
+        loc, sensor, param, raw_unit, target_unit = spec
         if isinstance(res, Exception):
             sensors_failed += 1
             stations_failed_set.add(loc["id"])
@@ -318,8 +331,9 @@ async def fetch_hourly_readings(
         "sensors_queried": len(sensor_specs),
         "sensors_failed": sensors_failed,
         "sensors_cached": sensors_cached,
-        "http_calls": stats["http_calls"],
-        "rate_limited_429": stats["rate_limited_429"],
+        "http_calls": budget.http_calls,
+        "rate_limited_429": budget.rate_limited_429,
+        "budget_per_minute": per_minute,
         "skipped_units": skipped_units,
         "radius_m": radius_m,
         "total_locations_checked": len(all_locations),

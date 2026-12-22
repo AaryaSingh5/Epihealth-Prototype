@@ -1,4 +1,5 @@
-from collections import Counter, defaultdict
+import math
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from statistics import median
 
@@ -13,14 +14,17 @@ def parse_ts(s: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _meets_hour_rule(reading: dict, rules_cfg: dict) -> bool:
-    """Verify a reading carries valid-hour metadata meeting CPCB / prototype rules."""
+def _meets_hour_rule(reading: dict) -> bool:
+    """A reading counts only if it carries valid-hour metadata meeting its CPCB rule."""
     valid_hours = reading.get("valid_hours")
     min_req = reading.get("min_hours_required")
     if valid_hours is not None and min_req is not None:
         return valid_hours >= min_req
-    # Legacy readings without hour metadata do not qualify as "cpcb_method"
     return False
+
+
+def _round_half_up(x: float) -> int:
+    return int(math.floor(x + 0.5))
 
 
 def city_aqi(
@@ -29,18 +33,16 @@ def city_aqi(
     min_stations: int = 3,
 ) -> dict | None:
     """
-    Aggregation:
-    1. Skip non-realtime pollutants (e.g. Pb) and readings failing their valid-hour rule.
-    2. Keep the newest valid reading per station per pollutant.
-    3. Compute each station's sub-indices and its overall AQI (max sub-index).
-       A station contributes an overall AQI only if it passes the CPCB gate itself.
-    4. City AQI = median of gated stations' AQIs, but only if the city-level pollutant
-       set passes the CPCB gate (>= 3 pollutants, one of them PM2.5 or PM10).
-    5. Otherwise aqi is null, and the median per-pollutant sub-indices are returned.
+    Option 2 aggregation (city-level CPCB gate):
+    1. Keep the newest valid reading per station per pollutant (CPCB validity rule).
+    2. Compute each station's sub-index for each valid pollutant.
+    3. City sub-index per pollutant = median of station sub-indices for that pollutant.
+    4. Pollutants used = every pollutant with at least one valid station value.
+    5. Overall AQI = maximum city sub-index, only if the combined pollutant set passes
+       the CPCB gate (at least 3 pollutants, one of them PM2.5 or PM10).
+       Otherwise aqi is None and the city sub-indices are returned.
     """
-    thresholds = load_thresholds()
-    cpcb_all = thresholds["cpcb_all"]
-    rules_cfg = thresholds["cpcb_rules"]
+    cpcb_all = load_thresholds()["cpcb_all"]
 
     latest: dict[tuple, dict] = {}
     for r in readings:
@@ -49,7 +51,7 @@ def city_aqi(
             continue
         if not cpcb_all.get(param, {}).get("realtime_available", True):
             continue
-        if not _meets_hour_rule(r, rules_cfg):
+        if not _meets_hour_rule(r):
             continue
         ts = parse_ts(r["utc"])
         key = (r["station_id"], param)
@@ -58,8 +60,6 @@ def city_aqi(
                 "value": r["value"],
                 "ts": ts,
                 "station_name": r.get("station_name"),
-                "hour_ok": True,
-                "averaging_used": r.get("averaging_used"),
             }
 
     by_station: dict = defaultdict(dict)
@@ -69,103 +69,104 @@ def city_aqi(
         if v.get("station_name"):
             station_names[sid] = v["station_name"]
 
-    station_results = []
-    pollutant_hour_ok: dict[str, bool] = {}
+    if not by_station:
+        return None
+
+    station_rows = []
     subs_by_pollutant: dict[str, list[int]] = defaultdict(list)
-    exceeds_scale_any = False
+    exceeds_any = False
 
     for sid, params in by_station.items():
         values = {p: v["value"] for p, v in params.items()}
-        hour_validity = {p: v["hour_ok"] for p, v in params.items()}
-        res = overall_aqi(values, hour_validity=hour_validity)
+        # Validity was enforced above, so every value here is a valid reading.
+        res = overall_aqi(values, hour_validity={p: True for p in params})
         if not res:
             continue
 
-        if res["exceeds_scale"]:
-            exceeds_scale_any = True
-        for p in res["pollutants_used"]:
-            pollutant_hour_ok[p] = pollutant_hour_ok.get(p, False) or hour_validity[p]
+        # Assumes overall_aqi returns "sub_indices" (pollutant -> int). Verify the key name.
+        sub_indices = {p: int(s) for p, s in res.get("sub_indices", {}).items()}
+        if not sub_indices:
+            continue
 
-        # Assumes overall_aqi returns a "sub_indices" dict (pollutant -> int). Verify the key name.
-        sub_indices = res.get("sub_indices", {})
+        if res.get("exceeds_scale"):
+            exceeds_any = True
         for p, s in sub_indices.items():
             subs_by_pollutant[p].append(s)
 
-        # Assumes overall_aqi returns "aqi_label" for the station. Verify the key name.
-        passes_gate = res["aqi_label"] == "cpcb_method"
-        station_results.append({
+        station_rows.append({
             "station_id": sid,
             "station_name": station_names.get(sid),
-            "aqi": res["aqi"] if passes_gate else None,
-            "passes_gate": passes_gate,
-            "dominant": res["dominant"],
-            "aqi_label": "cpcb_method" if passes_gate else "overall_not_calculable",
-            "pollutants_used": res["pollutants_used"],
-            "exceeds_scale": res["exceeds_scale"],
             "sub_indices": sub_indices,
+            "pollutants_used": sorted(sub_indices),
+            "dominant": max(sub_indices, key=sub_indices.get),
+            "exceeds_scale": bool(res.get("exceeds_scale")),
             "ts": max(v["ts"] for v in params.values()),
         })
 
-    if not station_results:
+    if not station_rows:
         return None
 
-    gated = [s for s in station_results if s["passes_gate"]]
-    newest_utc = max(s["ts"] for s in station_results).isoformat()
-    oldest_utc = min(s["ts"] for s in station_results).isoformat()
-    sub_index_median = {
-        p: round(median(values)) for p, values in sorted(subs_by_pollutant.items())
+    # City sub-index per pollutant: median across the stations that report it.
+    city_sub_indices = {
+        p: _round_half_up(median(vals))
+        for p, vals in sorted(subs_by_pollutant.items())
     }
-    pollutants_used = sorted(pollutant_hour_ok.keys())
-    city_label = classify_aqi_label(pollutants_used, hour_validity=pollutant_hour_ok)
+    pollutants_used = sorted(city_sub_indices)
+
+    # Gate on the combined pollutant set (>= 3 pollutants, one of them PM2.5 or PM10).
+    gate_label = classify_aqi_label(
+        pollutants_used,
+        hour_validity={p: True for p in pollutants_used},
+    )
+    gate_passed = gate_label == "cpcb_method"
+
+    newest_utc = max(s["ts"] for s in station_rows).isoformat()
+    oldest_utc = min(s["ts"] for s in station_rows).isoformat()
+
+    stations = [
+        {
+            "station_id": s["station_id"],
+            "station_name": s["station_name"],
+            "aqi": None,
+            "aqi_label": "sub_indices_only",
+            "sub_indices": s["sub_indices"],
+            "pollutants_used": s["pollutants_used"],
+            "dominant": s["dominant"],
+            "exceeds_scale": s["exceeds_scale"],
+            "timestamp": s["ts"].isoformat(),
+        }
+        for s in station_rows
+    ]
 
     common = {
+        "sub_indices": city_sub_indices,
         "pollutants_used": pollutants_used,
-        "exceeds_scale": exceeds_scale_any,
-        "sub_indices": sub_index_median,
-        "stations_total": len(station_results),
-        "stations_gated": len(gated),
+        "exceeds_scale": exceeds_any,
+        "stations_used": len(station_rows),
+        "stations_total": len(by_station),
+        "station_aqi_range": None,
         "data_timestamp": newest_utc,
         "newest_valid_reading_utc": newest_utc,
         "oldest_valid_reading_utc": oldest_utc,
-        "stations": [
-            {
-                "station_id": s["station_id"],
-                "station_name": s["station_name"],
-                "aqi": s["aqi"],
-                "dominant": s["dominant"],
-                "aqi_label": s["aqi_label"],
-                "pollutants_used": s["pollutants_used"],
-                "exceeds_scale": s["exceeds_scale"],
-                "sub_indices": s["sub_indices"],
-                "timestamp": s["ts"].isoformat(),
-            }
-            for s in station_results
-        ],
+        "low_confidence": len(station_rows) < min_stations,
+        "stations": stations,
     }
 
-    if city_label == "cpcb_method" and gated:
-        aqis = [s["aqi"] for s in gated]
-        city_value = round(median(aqis))
-        dominant = Counter(s["dominant"] for s in gated).most_common(1)[0][0]
+    if gate_passed:
+        overall = max(city_sub_indices.values())
+        dominant = max(city_sub_indices, key=city_sub_indices.get)
         return {
             **common,
-            "aqi": city_value,
-            "category": category(city_value),
+            "aqi": overall,
+            "category": category(overall),
             "dominant_pollutant": dominant,
             "aqi_label": "cpcb_method",
-            "stations_used": len(gated),
-            "station_aqi_range": [min(aqis), max(aqis)],
-            "low_confidence": len(gated) < min_stations,
         }
 
-    # Overall AQI not calculable: keep sub-indices, return no overall value.
     return {
         **common,
         "aqi": None,
         "category": None,
         "dominant_pollutant": None,
         "aqi_label": "overall_not_calculable",
-        "stations_used": len(station_results),  # stations with valid data (Android shows this)
-        "station_aqi_range": None,
-        "low_confidence": True,
     }
